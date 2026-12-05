@@ -11,6 +11,12 @@
 #define RMS_THRESHOLD 0.5f
 #define RMS_RESET_THRESHOLD 0.3f
 
+// Gyroscope (wrist rotation) amplitude thresholds, deg/s RMS about the mean
+#define GYRO_RMS_THRESHOLD 60.0f
+#define GYRO_RMS_RESET_THRESHOLD 30.0f
+#define GYRO_MIN_VARIANCE 1.0f             // (deg/s)^2, below this: no periodicity
+#define ACCEL_MIN_VARIANCE 1e-4f           // g^2
+
 // Periodicity (autocorrelation of smoothed accel)
 #define SAMPLE_RATE_HZ 50
 #define PERIOD_MIN_HZ 2.0f                 // slowest rhythm accepted
@@ -63,14 +69,22 @@ float gx_history[HISTORY_SIZE], gy_history[HISTORY_SIZE], gz_history[HISTORY_SIZ
 // Smoothed accelerometer history (same indexing as the raw history)
 float sax_history[HISTORY_SIZE], say_history[HISTORY_SIZE], saz_history[HISTORY_SIZE];
 
+// Smoothed gyroscope history (same indexing)
+float sgx_history[HISTORY_SIZE], sgy_history[HISTORY_SIZE], sgz_history[HISTORY_SIZE];
+
 // Periodicity results
-float periodicity = 0.0f;      // best normalized autocorrelation peak
-float period_freq_hz = 0.0f;   // frequency of that peak
-bool periodic = false;
+float periodicity = 0.0f;      // best normalized autocorrelation peak (either sensor)
+float period_freq_hz = 0.0f;   // frequency of the strongest rhythm
+bool periodic = false;         // either sensor is rhythmic
+float accel_periodicity = 0.0f, gyro_periodicity = 0.0f;
+float accel_freq_hz = 0.0f, gyro_freq_hz = 0.0f;
+bool accel_periodic = false, gyro_periodic = false;
 int period_counter = 0;
 
 // Seizure-like movement detection
 float acceleration_rms = 0.0f;
+float gyro_rms = 0.0f;
+const char* event_source = "";   // which sensor(s) triggered: A, G or AG
 bool alertSent = false;          // BLE notification delivered for this event
 bool eventActive = false;        // suspected event declared (drives LED)
 int persist_count = 0;           // consecutive qualifying evaluations
@@ -89,6 +103,7 @@ void DataUpdate();
 void ReadData();
 void CheckForSeizures();
 void UpdatePeriodicity();
+float Autocorrelate(const float*, const float*, const float*, float, float&);
 void UpdateAlertLed();
 bool InitIMU();
 void HandleImuFault();
@@ -326,6 +341,10 @@ void DataUpdate(){
   sax_history[slot] = smooth_ax;
   say_history[slot] = smooth_ay;
   saz_history[slot] = smooth_az;
+
+  sgx_history[slot] = smooth_gx;
+  sgy_history[slot] = smooth_gy;
+  sgz_history[slot] = smooth_gz;
 }
 
 void ReadData(){
@@ -393,6 +412,22 @@ void ReadData(){
   Serial.print(">PersistNeeded,State:");
   Serial.println(PERSIST_EVALS);
 
+  // Gyroscope (rotation)
+  Serial.print(">GyroRMS,Gyro:");
+  Serial.println(gyro_rms);
+
+  Serial.print(">GyroThreshold,Gyro:");
+  Serial.println(GYRO_RMS_THRESHOLD);
+
+  Serial.print(">GyroReset,Gyro:");
+  Serial.println(GYRO_RMS_RESET_THRESHOLD);
+
+  Serial.print(">GyroPeriodicity,Periodicity:");
+  Serial.println(gyro_periodicity);
+
+  Serial.print(">AccelPeriodicity,Periodicity:");
+  Serial.println(accel_periodicity);
+
   Serial.print(">Periodic,State:");
   Serial.println(periodic ? 1 : 0);
 
@@ -433,16 +468,43 @@ void CheckForSeizures(){
   // Root mean square of acceleration
   acceleration_rms = sqrtf(sum / HISTORY_SIZE);
 
-  // Amplitude threshold
-  bool highAmplitude = acceleration_rms >= RMS_THRESHOLD;
+  // Root mean square of rotation rate (mean removed), same method as accel
+  float mean_gx = average(gx_history);
+  float mean_gy = average(gy_history);
+  float mean_gz = average(gz_history);
+
+  float gsum = 0.0f;
+  for (int i = 0; i < HISTORY_SIZE; i++){
+    float x = gx_history[i] - mean_gx;
+    float y = gy_history[i] - mean_gy;
+    float z = gz_history[i] - mean_gz;
+    gsum += x*x + y*y + z*z;
+  }
+  gyro_rms = sqrtf(gsum / HISTORY_SIZE);
+
+  // Amplitude threshold per sensor
+  bool accelHigh = acceleration_rms >= RMS_THRESHOLD;
+  bool gyroHigh = gyro_rms >= GYRO_RMS_THRESHOLD;
 
   // Periodicity detection on smoothed data (re-evaluated every 0.5 s)
   if (++period_counter >= PERIOD_EVAL_EVERY){
     period_counter = 0;
     UpdatePeriodicity();
 
+    // A sensor qualifies only if it is BOTH intense and rhythmic
+    bool accelHit = accelHigh && accel_periodic;
+    bool gyroHit = gyroHigh && gyro_periodic;
+
+    // Report the frequency of the qualifying sensor (stronger one if both)
+    if (accelHit && (!gyroHit || accel_periodicity >= gyro_periodicity)){
+      period_freq_hz = accel_freq_hz;
+    } else if (gyroHit){
+      period_freq_hz = gyro_freq_hz;
+    }
+
     // Persistence: intense AND rhythmic motion must be sustained
-    if (highAmplitude && periodic){
+    if (accelHit || gyroHit){
+      event_source = (accelHit && gyroHit) ? "AG" : (accelHit ? "A" : "G");
       if (persist_count < PERSIST_EVALS) persist_count++;
     } else {
       persist_count = 0;
@@ -461,7 +523,8 @@ void CheckForSeizures(){
   }
 
   // Reset (hysteresis) once movement subsides
-  if (acceleration_rms < RMS_RESET_THRESHOLD){
+  if (acceleration_rms < RMS_RESET_THRESHOLD &&
+      gyro_rms < GYRO_RMS_RESET_THRESHOLD){
     eventActive = false;
     alertSent = false;
     persist_count = 0;
@@ -475,16 +538,20 @@ void UpdateAlertLed(){
 }
 
 /*
-Autocorrelation of the smoothed accelerometer history (all 3 axes,
-mean removed, summed). The strongest normalized peak within the lag
-range PERIOD_MIN_LAG..PERIOD_MAX_LAG indicates rhythmic motion in the
-PERIOD_MIN_HZ..PERIOD_MAX_HZ band. 1.0 = perfectly periodic, ~0 = noise.
+Autocorrelation of a smoothed 3-axis history (mean removed, axes summed).
+Returns the strongest normalized peak within PERIOD_MIN_LAG..PERIOD_MAX_LAG
+(rhythm in the PERIOD_MIN_HZ..PERIOD_MAX_HZ band) and its frequency in
+freqHz. 1.0 = perfectly periodic, ~0 = noise. Returns 0 if the signal
+variance is below minVariance.
 */
-void UpdatePeriodicity(){
+float Autocorrelate(const float* hx, const float* hy, const float* hz,
+                    float minVariance, float& freqHz){
+
+  freqHz = 0.0f;
 
   // Copy history in chronological order (oldest first)
   static float x[3][HISTORY_SIZE];
-  const float* src[3] = {sax_history, say_history, saz_history};
+  const float* src[3] = {hx, hy, hz};
 
   for (int a = 0; a < 3; a++){
     float mean = 0.0f;
@@ -507,11 +574,8 @@ void UpdatePeriodicity(){
   }
 
   // Too little variance: nothing to correlate (avoids amplifying noise)
-  if (r0 / HISTORY_SIZE < 1e-4f){
-    periodicity = 0.0f;
-    period_freq_hz = 0.0f;
-    periodic = false;
-    return;
+  if (r0 / HISTORY_SIZE < minVariance){
+    return 0.0f;
   }
 
   float best = 0.0f;
@@ -532,9 +596,30 @@ void UpdatePeriodicity(){
     }
   }
 
-  periodicity = best;
-  period_freq_hz = bestLag ? (float)SAMPLE_RATE_HZ / bestLag : 0.0f;
-  periodic = best >= PERIOD_THRESHOLD;
+  freqHz = bestLag ? (float)SAMPLE_RATE_HZ / bestLag : 0.0f;
+  return best;
+}
+
+// Periodicity of shaking (accel) and rotation (gyro), both on smoothed data
+void UpdatePeriodicity(){
+
+  accel_periodicity = Autocorrelate(sax_history, say_history, saz_history,
+                                    ACCEL_MIN_VARIANCE, accel_freq_hz);
+  gyro_periodicity = Autocorrelate(sgx_history, sgy_history, sgz_history,
+                                   GYRO_MIN_VARIANCE, gyro_freq_hz);
+
+  accel_periodic = accel_periodicity >= PERIOD_THRESHOLD;
+  gyro_periodic = gyro_periodicity >= PERIOD_THRESHOLD;
+
+  // Combined values for the existing plots
+  periodic = accel_periodic || gyro_periodic;
+  if (accel_periodicity >= gyro_periodicity){
+    periodicity = accel_periodicity;
+    period_freq_hz = accel_freq_hz;
+  } else {
+    periodicity = gyro_periodicity;
+    period_freq_hz = gyro_freq_hz;
+  }
 }
 
 bool SendSignal(){
@@ -545,7 +630,7 @@ bool SendSignal(){
 
   // Short message so it fits the default 20-byte BLE payload
   char msg[20];
-  snprintf(msg, sizeof(msg), "SEIZURE %.1fHz\n", period_freq_hz);
+  snprintf(msg, sizeof(msg), "SEIZURE %.1fHz %s\n", period_freq_hz, event_source);
 
   if (bleuart.write((const uint8_t*)msg, strlen(msg)) > 0){
     Serial.println("Alert transmitted!");
