@@ -37,16 +37,16 @@ XIAO_VID = 0x2886
 class Session:
     """Reads lines in a background thread and keeps every parsed line with its host time."""
 
-    def __init__(self, port: str, log_name: str | None = None):
+    def __init__(self, port: str, log_name: str | None = None, log_dir: Path = LOG_DIR):
         self.ser = serial.Serial(port, C.BAUD, timeout=0.1)
         self.items: list = []
         self.lock = threading.Lock()
         self._stop = threading.Event()
         self.log = None
         if log_name:
-            LOG_DIR.mkdir(exist_ok=True)
+            log_dir.mkdir(parents=True, exist_ok=True)
             stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-            self.log_path = LOG_DIR / f"{stamp}_{log_name}.log"
+            self.log_path = log_dir / f"{stamp}_{log_name}.log"
             self.log = open(self.log_path, "w")
         self.ser.reset_input_buffer()
         self.thread = threading.Thread(target=self._reader, daemon=True)
@@ -442,6 +442,7 @@ def run_scenario(sess: Session, name: str, prompt: bool) -> C.Report:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port (default: auto-detect the XIAO)")
+    ap.add_argument("--log-dir", type=Path, default=LOG_DIR, help="where run logs go (default: tests/logs)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ports")
     c = sub.add_parser("contract")
@@ -466,7 +467,7 @@ def main() -> int:
 
     port = args.port or auto_port()
     log_name = args.name if args.cmd == "scenario" else args.cmd
-    sess = Session(port, log_name=log_name)
+    sess = Session(port, log_name=log_name, log_dir=args.log_dir)
     try:
         time.sleep(0.3)
         if args.cmd == "contract":

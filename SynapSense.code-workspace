@@ -1,0 +1,16 @@
+{
+  "folders": [
+    { "path": "firmware", "name": "firmware (PlatformIO)" },
+    { "path": "tests", "name": "tests" },
+    { "path": ".", "name": "SynapSense (docs)" }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/.pio": true,
+      "**/.venv": true,
+      "**/__pycache__": true,
+      "**/.cache": true
+    },
+    "python.defaultInterpreterPath": "${workspaceFolder:tests}/.venv/bin/python"
+  }
+}

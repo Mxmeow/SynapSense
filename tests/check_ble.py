@@ -102,6 +102,17 @@ class Connector:
         return None
 
 
+def why_not_advertising(serial_lines: list[str]) -> str:
+    """The board stops advertising while a central is connected; #STAT ble=1 shows that."""
+    stats = [l for l in serial_lines if l.startswith("#STAT")]
+    if not stats:
+        return ("a connected phone stops the board advertising: disconnect nRF Connect "
+                "(run with --serial auto to confirm from the board)")
+    if " ble=1" in stats[-1]:
+        return "the board reports ble=1: another central (your phone?) is connected; disconnect it"
+    return "the board reports ble=0, so it should be advertising: check Bluetooth is on and the board is near"
+
+
 def read_text(data: bytearray) -> str:
     return bytes(data).decode("utf-8", errors="replace")
 
@@ -116,8 +127,10 @@ async def run(args) -> C.Report:
     t0 = time.monotonic()
     dev, adv = await find(args.name, args.scan_timeout)
     rep.check("B1", f"advertising as '{args.name}'", dev is not None, f"found in {time.monotonic() - t0:.1f} s" if dev else
-              f"not seen in {args.scan_timeout:.0f} s")
+              f"not seen in {args.scan_timeout:.0f} s; {why_not_advertising(serial_lines)}")
     if not dev:
+        if ser_task:
+            ser_task.cancel()
         return rep
     rep.check("B1", "service UUID in advertising data", C.SERVICE_UUID in [u.lower() for u in adv.service_uuids],
               f"adv services {adv.service_uuids}")

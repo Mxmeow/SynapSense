@@ -10,11 +10,14 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
+# Simulator runs must not land in tests/logs, which holds real hardware evidence.
+LOG_DIR = tempfile.mkdtemp(prefix="synapsense-selftest-")
 
 # (name, sim args, checker args, expected exit code, requirement IDs that must FAIL)
 CASES = [
@@ -39,7 +42,7 @@ def run(case):
                            stdout=subprocess.PIPE, text=True)
     try:
         pty = sim.stdout.readline().strip()
-        res = subprocess.run([PY, str(HERE / "check_serial.py"), "--port", pty, *chk_args],
+        res = subprocess.run([PY, str(HERE / "check_serial.py"), "--port", pty, "--log-dir", LOG_DIR, *chk_args],
                              capture_output=True, text=True, timeout=150)
     finally:
         sim.kill()
