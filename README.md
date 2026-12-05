@@ -86,7 +86,7 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
 - BLE setup in this room loses about 1 in 30 connections to a supervision timeout (reason 0x08, radio environment; the LF crystal config is correct). `check_ble.py` retries once and reports it as a SHOULD warning.
 - Fixed on hardware: gyro bias was averaged before the gyro settled (4.1 dps residual, now 0.1); `fs` now reports the measured IMU rate (54.03 Hz); CONTROL is readable so its `Control` label is visible.
 - Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 20/20, and planted bugs in the confirmation count, the one-event-per-episode rule and the rhythm gate are each caught by a test.
-- `app` on the board (step 8): `contract` 38 checks, 0 MUST failures (1 SHOULD warning: A6, see below); `dump` 10/10; `check_ble.py --serial auto` 32/32 with alert latency 32-45 ms. Each detector hop takes 3.9 ms (`dsp_us`) against 18.5 ms between samples, no drops, and the 4 KB loop stack keeps 2.3 KB free (`stack_free`).
-- A6 (SHOULD) warns that az reads about -0.8 to -1 g with the board lying flat; check how it was lying before changing any axis sign.
+- `app` on the board (step 8): `contract` 38/38 with 0 warnings; `dump` 10/10; `check_ble.py --serial auto` 32/32 with alert latency 32-45 ms. Each detector hop takes 3.9 ms (`dsp_us`) against 18.5 ms between samples, no drops, and the 4 KB loop stack keeps 2.3 KB free (`stack_free`).
+- Axis signs confirmed (A6): az reads +1.02 g with the board flat chip side up and -0.95 g chip side down.
 - The first `app` upload left the bootloader wedged; a USB replug fixed it (see Upload troubleshooting).
 - Still open: steps 5, 7 and 9-12 (Teleplot and LEDs by eye, phone checklist, motion scenarios, live BLE alert), all needing someone to handle or wear the board.
