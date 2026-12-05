@@ -99,9 +99,9 @@ void loop() {
   if (now - lastStat >= STAT_PERIOD_MS) {
     lastStat += STAT_PERIOD_MS;
     int mv = SynapBattery::milliVolts();
-    SynapProto::tag("STAT", "up=%lu state=0 ble=%u sub=%u drop=0 clip=0 batt=%d vbat=%d",
+    SynapProto::tag("STAT", "up=%lu state=0 ble=%u sub=%u drop=0 clip=0 batt=%d vbat=%d led=%lu",
                     upSeconds(), SynapBLE::connected(), SynapBLE::alertSubscribed(),
-                    SynapBattery::percent(mv), mv);
+                    SynapBattery::percent(mv), mv, (unsigned long)SynapLED::steps());
   }
   if (now - lastBleStatus >= BLE_STATUS_PERIOD_MS) {
     lastBleStatus += BLE_STATUS_PERIOD_MS;

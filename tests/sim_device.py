@@ -10,6 +10,7 @@ Motion follows --motion, timed from the first 'i' command (check_serial.py sends
   --fault noinfo   never answer #INFO                           -> S2 must fail
   --fault drop     #STAT drop counter keeps rising              -> A4 must fail
   --fault double   raise two #EVT for one episode               -> D must fail
+  --fault ledstuck #STAT led counter never moves (frozen LED timer) -> L6 must fail
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class Sim:
         self.evt_id = 0
         self.test_id = 0
         self.drop = 0
+        self.led = 1
         self.dump: list[str] = []
         self.dump_id = 0
         self.ring: list[str] = []
@@ -149,7 +151,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["imu", "full"], default="full")
     ap.add_argument("--motion", choices=list(SCRIPTS), default="rest")
-    ap.add_argument("--fault", choices=["none", "rate", "gap", "nochan", "noinfo", "drop", "double"], default="none")
+    ap.add_argument("--fault", choices=["none", "rate", "gap", "nochan", "noinfo", "drop", "double", "ledstuck"], default="none")
     ap.add_argument("--seconds", type=float, default=600)
     args = ap.parse_args()
 
@@ -186,7 +188,9 @@ def main() -> None:
                 last_stat += 5000
                 if args.fault == "drop":
                     sim.drop += 3
-                out += sim.tag("STAT", f"up={t_ms // 1000} state={sim.state} ble=0 sub=0 drop={sim.drop} clip=0 batt=-1")
+                if args.fault != "ledstuck":
+                    sim.led += 2  # Monitor heartbeat: two steps per 5 s
+                out += sim.tag("STAT", f"up={t_ms // 1000} state={sim.state} ble=0 sub=0 drop={sim.drop} clip=0 batt=-1 led={sim.led}")
         pending += out.encode()
         if pending:
             try:

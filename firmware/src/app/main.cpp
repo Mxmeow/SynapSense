@@ -214,9 +214,10 @@ void periodic() {
     int mv = SynapBattery::milliVolts();
     // stack_free: lowest free bytes ever seen on the 4 KB loop-task stack.
     SynapProto::tag("STAT",
-                    "up=%lu state=%u ble=%u sub=%u drop=%lu clip=%lu batt=%d vbat=%d dsp_us=%lu stack_free=%lu",
+                    "up=%lu state=%u ble=%u sub=%u drop=%lu clip=%lu batt=%d vbat=%d led=%lu dsp_us=%lu stack_free=%lu",
                     upSeconds(), stateCode(), SynapBLE::connected(), SynapBLE::alertSubscribed(),
                     SynapIMU::dropCount(), SynapIMU::clipCount(), SynapBattery::percent(mv), mv,
+                    (unsigned long)SynapLED::steps(),
                     (unsigned long)dspMaxUs, (unsigned long)(uxTaskGetStackHighWaterMark(nullptr) * 4));
     dspMaxUs = 0;
   }

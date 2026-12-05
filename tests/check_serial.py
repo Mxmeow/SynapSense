@@ -200,7 +200,7 @@ def check_contract(sess: Session, seconds: float, stage: str) -> C.Report:
     rep.check("S5", f"#STAT every {C.STAT_PERIOD_MS // 1000} s", len(stats) >= expected, f"{len(stats)} seen, need >= {expected}")
     if stats:
         missing = [k for k in C.STAT_KEYS if k not in stats[-1].kv]
-        rep.check("S5", "#STAT has up state ble sub drop clip batt", not missing, f"missing {missing}" if missing else "")
+        rep.check("S5", "#STAT has " + " ".join(C.STAT_KEYS), not missing, f"missing {missing}" if missing else "")
         st_t = [s.t_ms for s in stats if s.t_ms is not None]
         ivs = [b - a for a, b in zip(st_t, st_t[1:])]
         if ivs:
@@ -209,6 +209,9 @@ def check_contract(sess: Session, seconds: float, stage: str) -> C.Report:
         drops = stat_ints(stats, "drop")
         if len(drops) >= 2:
             rep.check("A4", "drop counter does not increase", drops[-1] == drops[0], f"{drops[0]} -> {drops[-1]}")
+        leds = stat_ints(stats, "led")
+        if len(leds) >= 2:
+            rep.check("L6", "LED timer keeps stepping (#STAT led= rises)", leds[-1] > leds[0], f"{leds[0]} -> {leds[-1]}")
         clips = stat_ints(stats, "clip")
         if len(clips) >= 2:
             rep.check("A7", "no clipping at rest", clips[-1] == clips[0], f"{clips[0]} -> {clips[-1]}")

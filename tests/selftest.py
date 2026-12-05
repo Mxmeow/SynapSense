@@ -28,6 +28,7 @@ CASES = [
     ("missing gz channel", ["--stage", "imu", "--fault", "nochan"], ["contract", "--stage", "imu", "--seconds", "8"], 1, ["S3"]),
     ("no #INFO", ["--stage", "imu", "--fault", "noinfo"], ["contract", "--stage", "imu", "--seconds", "6"], 1, ["S2"]),
     ("drop counter rising", ["--stage", "imu", "--fault", "drop"], ["contract", "--stage", "imu", "--seconds", "12"], 1, ["A4"]),
+    ("LED timer frozen", ["--stage", "imu", "--fault", "ledstuck"], ["contract", "--stage", "imu", "--seconds", "12"], 1, ["L6"]),
     ("dump", ["--stage", "imu"], ["dump"], 0, []),
     ("scenario seizure, healthy", ["--motion", "seizure"], ["scenario", "seizure", "--no-prompt"], 0, []),
     ("scenario seizure, double alert", ["--motion", "seizure", "--fault", "double"], ["scenario", "seizure", "--no-prompt"], 1, ["D"]),

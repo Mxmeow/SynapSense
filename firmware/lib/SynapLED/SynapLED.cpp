@@ -22,6 +22,12 @@ volatile Mode current = Mode::Monitor;
 volatile Mode requested = Mode::Monitor;
 volatile bool linkUp = false;
 uint8_t stepIndex = 0;
+volatile uint32_t stepCount = 0;
+
+// Sets the delay to the next step and (re)starts the one-shot timer. Not SoftwareTimer::setPeriod():
+// it stops any timer that was inactive when called, and a one-shot timer is inactive inside its own
+// callback, so the pattern would freeze on its first step (seen: blue stuck on from boot).
+void schedule(uint32_t ms) { xTimerChangePeriod(timer.getHandle(), ms2tick(ms), 0); }
 
 void apply(const Step& s) {
   digitalWrite(LED_RED, s.r ? ON : OFF);
@@ -50,7 +56,8 @@ void onTimer(TimerHandle_t) {
   const Step& s = pattern[stepIndex];
   apply(s);
   stepIndex = (stepIndex + 1) % len;
-  timer.setPeriod(s.ms);  // also restarts the one-shot timer
+  stepCount = stepCount + 1;
+  schedule(s.ms);
 }
 
 }  // namespace
@@ -70,17 +77,19 @@ void begin() {
   apply({false, false, false, 0});
 
   timer.begin(10, onTimer, nullptr, false);
-  timer.start();
+  schedule(10);
 }
 
 void setMode(Mode m) {
   if (m == requested) return;
   requested = m;
-  timer.setPeriod(1);  // take effect on the next tick instead of after the current step
+  schedule(1);  // take effect on the next tick instead of after the current step
 }
 
 Mode mode() { return requested; }
 
 void setLinkUp(bool connected) { linkUp = connected; }
+
+uint32_t steps() { return stepCount; }
 
 }  // namespace SynapLED

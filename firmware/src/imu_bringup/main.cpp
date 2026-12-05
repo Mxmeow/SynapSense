@@ -28,8 +28,9 @@ void printInfo() {
 }
 
 void printStat() {
-  SynapProto::tag("STAT", "up=%lu state=%u ble=0 sub=0 drop=%lu clip=%lu batt=-1",
-                  millis() / 1000, imuOk ? 0 : 4, SynapIMU::dropCount(), SynapIMU::clipCount());
+  SynapProto::tag("STAT", "up=%lu state=%u ble=0 sub=0 drop=%lu clip=%lu batt=-1 led=%lu",
+                  millis() / 1000, imuOk ? 0 : 4, SynapIMU::dropCount(), SynapIMU::clipCount(),
+                  (unsigned long)SynapLED::steps());
 }
 
 void handleCommand(int c) {

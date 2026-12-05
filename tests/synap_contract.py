@@ -16,7 +16,7 @@ BAUD = 115200
 RAW_CHANNELS = ["ax", "ay", "az", "gx", "gy", "gz", "amag", "gmag"]
 FEATURE_CHANNELS = ["energy", "p2p", "domf", "rhythm", "score", "state"]
 INFO_KEYS = ["fw", "fs", "win", "hop", "arange", "grange"]
-STAT_KEYS = ["up", "state", "ble", "sub", "drop", "clip", "batt"]
+STAT_KEYS = ["up", "state", "ble", "sub", "drop", "clip", "batt", "led"]
 STATES = {0: "MONITOR", 1: "CANDIDATE", 2: "ALARM", 3: "COOLDOWN", 4: "FAULT"}
 
 STAT_PERIOD_MS = 5000

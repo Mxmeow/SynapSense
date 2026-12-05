@@ -19,5 +19,8 @@ void begin();
 void setMode(Mode m);
 Mode mode();
 void setLinkUp(bool connected);
+// Pattern steps taken since boot. Rises in every mode (even Alarm re-arms each second), so
+// #STAT led= shows the LED timer is alive (a frozen timer once left the LED stuck blue).
+uint32_t steps();
 
 }  // namespace SynapLED

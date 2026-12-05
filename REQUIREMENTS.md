@@ -69,7 +69,7 @@ Only one task (the Arduino loop) may print, so lines never interleave mid-line.
 | S2 | MUST | `#INFO fw= fs= win= hop= arange= grange=` is printed at boot and within 1 s of receiving `i`. `fs` is the sample rate in Hz (25-104); `win` and `hop` are in samples. | contract, dump |
 | S3 | MUST | Raw telemetry for **every** sample: `ax ay az` (g, 3 decimals), `gx gy gz` (dps, 1 decimal, bias removed), `amag` = \|a\| (g), `gmag` = \|w\| (dps). Timestamps are device `millis()`. | contract, teleplot |
 | S4 | MUST | Feature telemetry once per hop: `energy p2p domf rhythm score state` (see D1). The app also sends `arms` and `grms` (the per-hop intensity and rotation the detector gates on). | contract `--stage full` |
-| S5 | MUST | `#STAT up= state= ble= sub= drop= clip= batt=` every 5000 +/- 300 ms. `batt` is percent or `-1`. | contract |
+| S5 | MUST | `#STAT up= state= ble= sub= drop= clip= batt= led=` every 5000 +/- 300 ms. `batt` is percent or `-1`. `led` counts LED pattern steps since boot (L6). | contract |
 | S6 | MUST | Event tags, each with `t=`: `#PRE` (pre-alert started), `#EVT id= conf= dur=` (confirmed event, conf 0-100, dur in s), `#CLR id=` (event over), `#CAN` (pre-alert cancelled), `#TEST id=`, `#ACK`, `#FAULT code=`. Also `#RES id=` (jerking resumed during cooldown: same event, no new `#EVT`) and `#ARM` (cooldown over). | scn:\*, dump |
 | S7 | MUST | Serial commands (one character, newline optional): `i` info, `t` test alert (full alert path incl. BLE and snapshot), `d` dump snapshot, `a` acknowledge, `c` cancel pre-alert, `r` toggle raw telemetry. Unknown characters print `#CMD unknown=<c>`. | dump |
 | S8 | MUST | Dump format: `#DUMP id= n= fs=`, then `n` rows `ax,ay,az,gx,gy,gz` in g and dps, then `#END id=`. | dump |
@@ -166,7 +166,7 @@ All patterns run from a timer, never from blocking delays in the main loop.
 | L3 | MUST | Pre-alert (state 1): red blinking at 2 Hz. | look, scn:seizure |
 | L4 | MUST | Alarm (state 2): solid red until `ACK` (BLE) or `a` (serial), or until 60 s after `#CLR`. | look, ble |
 | L5 | MUST | Fault: red and blue alternating at 1 Hz. | look |
-| L6 | MUST | LED timing comes from a software or hardware timer (for example `SoftwareTimer`), not from `delay()` in the loop. | review |
+| L6 | MUST | LED timing comes from a software or hardware timer (for example `SoftwareTimer`), not from `delay()` in the loop. The timer keeps running: `#STAT led=` rises between heartbeats. | review, contract |
 
 ## 6. BLE link to the phone (B)
 
