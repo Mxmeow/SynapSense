@@ -192,7 +192,7 @@ Twenty bytes fit the default ATT MTU on every phone, so no MTU negotiation is ne
 
 | ID | Level | Requirement | Verify |
 | --- | --- | --- | --- |
-| B1 | MUST | Advertises as `SynapSense` with the service UUID in the advertising packet, visible within 15 s of power-up. Fast advertising for 30 s, then slow. | ble, phone |
+| B1 | MUST | Advertises as `Glen` with the service UUID in the advertising packet, visible within 15 s of power-up. Fast advertising for 30 s, then slow. | ble, phone |
 | B2 | MUST | Connects without pairing (open security; acceptable for an educational prototype, and noted in the PDF). | ble, phone |
 | B3 | MUST | The GATT layout in 6.1, with the properties shown. SHOULD: Battery and Device Information services, and a user description (`0x2901`) on each custom characteristic: `Alert`, `Status`, `Control`. | ble |
 | B4 | MUST | ALERT and STATUS payloads match the formats in 6.1, are 20 bytes or less, and alert ids increase. | ble |
@@ -215,7 +215,7 @@ Flash it first to prove the link (`check_ble.py --serial auto` should pass) befo
 Install it first: iOS App Store or Google Play, "nRF Connect for Mobile" by Nordic Semiconductor (free).
 The board accepts one central at a time, so disconnect the Mac checker first.
 
-1. Power the board. Open nRF Connect, go to Scanner, and find `SynapSense`. Note the RSSI.
+1. Power the board. Open nRF Connect, go to Scanner, and find `Glen`. Note the RSSI.
 2. Tap **Connect**. The SynapSense service shows as an unknown service with UUID `D96E0001-...`.
 3. Battery Service shows a level; Device Information shows `NYU EE4144` / `SynapSense`.
 4. On ALERT (`D96E0002`), tap the **subscribe / notify** icon (triple down-arrow or bell). Switch its value format to **UTF-8 / Text**.

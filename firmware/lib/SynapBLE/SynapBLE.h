@@ -10,7 +10,7 @@
 
 namespace SynapBLE {
 
-constexpr const char* DEVICE_NAME = "SynapSense";
+constexpr const char* DEVICE_NAME = "Glen";
 constexpr size_t MAX_PAYLOAD = 20;  // fits the default 23-byte ATT MTU on any phone
 
 void begin();

@@ -46,7 +46,7 @@ DUMP_ROW_RE = re.compile(r"^-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?){5}$")
 
 # ---------------------------------------------------------------- BLE (B)
 
-DEVICE_NAME = "SynapSense"
+DEVICE_NAME = "Glen"
 SERVICE_UUID = "d96e0001-3b84-4843-8030-0cfb9656eb19"
 ALERT_UUID = "d96e0002-3b84-4843-8030-0cfb9656eb19"
 STATUS_UUID = "d96e0003-3b84-4843-8030-0cfb9656eb19"
