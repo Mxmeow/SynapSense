@@ -21,7 +21,7 @@
 #define PERIOD_EVAL_EVERY 25               // evaluate every 25 samples (0.5 s)
 
 // Persistence: intense + rhythmic motion must last this many evaluations
-#define PERSIST_EVALS 6                    // 6 x 0.5 s = 3 s
+#define PERSIST_EVALS 4                    // 4 x 0.5 s = 2 s (~6-10 jerks at 3-5 Hz)
 
 // Local alert LED (XIAO onboard RGB LED is active-low)
 #define ALERT_LED LED_RED
@@ -210,8 +210,13 @@ void loop(){
     int c = bleuart.read();
     Serial.write(c);
 
-    // Echo received data back to phone
-    bleuart.write(c);
+    if (c == 't'){
+      // Test command: send an alert without shaking the board
+      bleuart.println("TEST alert");
+    } else {
+      // Echo received data back to phone
+      bleuart.write(c);
+    }
   }
 
   // Send serial monitor input to phone
@@ -534,11 +539,17 @@ void UpdatePeriodicity(){
 
 bool SendSignal(){
 
-  if (Bluefruit.connected() && bleuart.notifyEnabled()){
-    if (bleuart.println("High motion alert") > 0){
-      Serial.println("Alert transmitted!");
-      return true;
-    }
+  if (!Bluefruit.connected() || !bleuart.notifyEnabled()){
+    return false;
+  }
+
+  // Short message so it fits the default 20-byte BLE payload
+  char msg[20];
+  snprintf(msg, sizeof(msg), "SEIZURE %.1fHz\n", period_freq_hz);
+
+  if (bleuart.write((const uint8_t*)msg, strlen(msg)) > 0){
+    Serial.println("Alert transmitted!");
+    return true;
   }
 
   return false;
