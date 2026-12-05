@@ -11,6 +11,27 @@
 #define RMS_THRESHOLD 0.5f
 #define RMS_RESET_THRESHOLD 0.3f
 
+// Periodicity (autocorrelation of smoothed accel)
+#define SAMPLE_RATE_HZ 50
+#define PERIOD_MIN_HZ 2.0f                 // slowest rhythm accepted
+#define PERIOD_MAX_HZ 7.0f                 // fastest rhythm accepted
+#define PERIOD_MIN_LAG ((int)(SAMPLE_RATE_HZ / PERIOD_MAX_HZ))
+#define PERIOD_MAX_LAG ((int)(SAMPLE_RATE_HZ / PERIOD_MIN_HZ))
+#define PERIOD_THRESHOLD 0.5f              // normalized autocorr peak (0..1)
+#define PERIOD_EVAL_EVERY 25               // evaluate every 25 samples (0.5 s)
+
+// Persistence: intense + rhythmic motion must last this many evaluations
+#define PERSIST_EVALS 6                    // 6 x 0.5 s = 3 s
+
+// Local alert LED (XIAO onboard RGB LED is active-low)
+#define ALERT_LED LED_RED
+#define LED_BLINK_MS 150
+
+// Device-fault LED (blue, active-low): slow blink while the IMU is down
+#define FAULT_LED LED_BLUE
+#define FAULT_BLINK_MS 500
+#define IMU_RETRY_MS 2000
+
 // Nordic UART Service
 BLEUart bleuart;
 
@@ -39,18 +60,38 @@ int history_count = 0;
 float ax_history[HISTORY_SIZE], ay_history[HISTORY_SIZE], az_history[HISTORY_SIZE];
 float gx_history[HISTORY_SIZE], gy_history[HISTORY_SIZE], gz_history[HISTORY_SIZE];
 
+// Smoothed accelerometer history (same indexing as the raw history)
+float sax_history[HISTORY_SIZE], say_history[HISTORY_SIZE], saz_history[HISTORY_SIZE];
+
+// Periodicity results
+float periodicity = 0.0f;      // best normalized autocorrelation peak
+float period_freq_hz = 0.0f;   // frequency of that peak
+bool periodic = false;
+int period_counter = 0;
+
 // Seizure-like movement detection
 float acceleration_rms = 0.0f;
-bool alertSent = false;
+bool alertSent = false;          // BLE notification delivered for this event
+bool eventActive = false;        // suspected event declared (drives LED)
+int persist_count = 0;           // consecutive qualifying evaluations
 
-// Timer interrupt flag
-volatile bool MakeAReading = false;
+// Released by the Timer4 ISR every 20 ms; loop() sleeps until then
+SemaphoreHandle_t sampleSem;
+
+// IMU health (BLE runs even if the IMU fails, so the fault is reportable)
+bool imuOk = false;
+bool faultReported = false;
+uint32_t lastImuRetry = 0;
 
 // Function declarations
 void SetupTimer();
 void DataUpdate();
 void ReadData();
 void CheckForSeizures();
+void UpdatePeriodicity();
+void UpdateAlertLed();
+bool InitIMU();
+void HandleImuFault();
 bool SendSignal();
 
 void connect_callback(uint16_t conn_handle){
@@ -68,18 +109,11 @@ void setup(){
   delay(1000);
   Serial.println("Starting XIAO BLE...");
 
-  // Initialize IMU
-  myIMU.settings.accelSampleRate = 104;
-  myIMU.settings.gyroSampleRate = 104;
-
-  if (myIMU.begin() != 0){
-    Serial.println("IMU initialization failed!");
-    while (true){
-      delay(1000);
-    }
-  }
-
-  Serial.println("IMU initialized!");
+  // Alert LED off (active-low)
+  pinMode(ALERT_LED, OUTPUT);
+  digitalWrite(ALERT_LED, HIGH);
+  pinMode(FAULT_LED, OUTPUT);
+  digitalWrite(FAULT_LED, HIGH);
 
   // Initialize Bluetooth
   Bluefruit.begin();
@@ -113,22 +147,63 @@ void setup(){
   Bluefruit.Advertising.start(0);
   Serial.println("Advertising started");
 
-  SetupTimer();
+  sampleSem = xSemaphoreCreateBinary();
+
+  // IMU is initialized AFTER BLE so a sensor fault can't stop advertising
+  if (InitIMU()){
+    SetupTimer();
+  } else {
+    Serial.println("IMU initialization failed! Will retry.");
+  }
+}
+
+bool InitIMU(){
+  myIMU.settings.accelSampleRate = 104;
+  myIMU.settings.gyroSampleRate = 104;
+
+  if (myIMU.begin() != 0){
+    imuOk = false;
+    return false;
+  }
+
+  imuOk = true;
+  faultReported = false;
+  digitalWrite(FAULT_LED, HIGH);
+  Serial.println("IMU initialized!");
+  return true;
+}
+
+// While the IMU is down: blink blue, report once over BLE, retry periodically
+void HandleImuFault(){
+  digitalWrite(FAULT_LED, ((millis() / FAULT_BLINK_MS) % 2 == 0) ? LOW : HIGH);
+
+  if (!faultReported && Bluefruit.connected() && bleuart.notifyEnabled()){
+    bleuart.println("Device fault: IMU not responding");
+    faultReported = true;
+  }
+
+  if (millis() - lastImuRetry >= IMU_RETRY_MS){
+    lastImuRetry = millis();
+    if (InitIMU()){
+      SetupTimer();
+    }
+  }
 }
 
 void loop(){
 
-  // Check whether the timer requested a reading
-  NVIC_DisableIRQ(TIMER4_IRQn);
-  bool readingReady = MakeAReading;
-  MakeAReading = false;
-  NVIC_EnableIRQ(TIMER4_IRQn);
-
-  if (readingReady){
+  // Sleep (CPU idles via FreeRTOS tickless idle) until the 50 Hz timer
+  // fires. The timeout keeps the BLE/Serial handling below responsive.
+  if (!imuOk){
+    HandleImuFault();
+    delay(20);
+  } else if (xSemaphoreTake(sampleSem, pdMS_TO_TICKS(20)) == pdTRUE){
     DataUpdate();
     CheckForSeizures();
     ReadData();
   }
+
+  UpdateAlertLed();
 
   // Receive data from phone
   while (bleuart.available()){
@@ -145,7 +220,6 @@ void loop(){
     bleuart.write(c);
   }
 
-  delay(1);
 }
 
 void SetupTimer(){
@@ -241,6 +315,12 @@ void DataUpdate(){
   smooth_gx = average(gx_buffer);
   smooth_gy = average(gy_buffer);
   smooth_gz = average(gz_buffer);
+
+  // Store smoothed history at the slot just written (history_index already advanced)
+  int slot = (history_index + HISTORY_SIZE - 1) % HISTORY_SIZE;
+  sax_history[slot] = smooth_ax;
+  say_history[slot] = smooth_ay;
+  saz_history[slot] = smooth_az;
 }
 
 void ReadData(){
@@ -290,6 +370,29 @@ void ReadData(){
 
   Serial.print(">Reset,Detection:");
   Serial.println(RMS_RESET_THRESHOLD);
+
+  // Periodicity
+  Serial.print(">Periodicity,Detection:");
+  Serial.println(periodicity);
+
+  Serial.print(">PeriodThreshold,Detection:");
+  Serial.println(PERIOD_THRESHOLD);
+
+  Serial.print(">PeriodFreqHz,Detection:");
+  Serial.println(period_freq_hz);
+
+  // Decision state (scaled so flags are visible next to the other traces)
+  Serial.print(">Persist,State:");
+  Serial.println(persist_count);
+
+  Serial.print(">PersistNeeded,State:");
+  Serial.println(PERSIST_EVALS);
+
+  Serial.print(">Periodic,State:");
+  Serial.println(periodic ? 1 : 0);
+
+  Serial.print(">EventActive,State:");
+  Serial.println(eventActive ? 1 : 0);
 }
 
 void CheckForSeizures(){
@@ -328,18 +431,105 @@ void CheckForSeizures(){
   // Amplitude threshold
   bool highAmplitude = acceleration_rms >= RMS_THRESHOLD;
 
-  // Periodicity detection
-  // To be implemented
+  // Periodicity detection on smoothed data (re-evaluated every 0.5 s)
+  if (++period_counter >= PERIOD_EVAL_EVERY){
+    period_counter = 0;
+    UpdatePeriodicity();
 
-  // Send notification if threshold is reached
-  if (highAmplitude && !alertSent){
+    // Persistence: intense AND rhythmic motion must be sustained
+    if (highAmplitude && periodic){
+      if (persist_count < PERSIST_EVALS) persist_count++;
+    } else {
+      persist_count = 0;
+    }
+
+    // Declare a suspected event (local alert works without BLE)
+    if (persist_count >= PERSIST_EVALS && !eventActive){
+      eventActive = true;
+      Serial.println("Suspected event declared");
+    }
+  }
+
+  // Deliver BLE notification once per event; retry until connected
+  if (eventActive && !alertSent){
     alertSent = SendSignal();
   }
 
-  // Reset once movement subsides
+  // Reset (hysteresis) once movement subsides
   if (acceleration_rms < RMS_RESET_THRESHOLD){
+    eventActive = false;
     alertSent = false;
+    persist_count = 0;
   }
+}
+
+// Non-blocking LED: blink while an event is active, off otherwise
+void UpdateAlertLed(){
+  bool on = eventActive && ((millis() / LED_BLINK_MS) % 2 == 0);
+  digitalWrite(ALERT_LED, on ? LOW : HIGH);
+}
+
+/*
+Autocorrelation of the smoothed accelerometer history (all 3 axes,
+mean removed, summed). The strongest normalized peak within the lag
+range PERIOD_MIN_LAG..PERIOD_MAX_LAG indicates rhythmic motion in the
+PERIOD_MIN_HZ..PERIOD_MAX_HZ band. 1.0 = perfectly periodic, ~0 = noise.
+*/
+void UpdatePeriodicity(){
+
+  // Copy history in chronological order (oldest first)
+  static float x[3][HISTORY_SIZE];
+  const float* src[3] = {sax_history, say_history, saz_history};
+
+  for (int a = 0; a < 3; a++){
+    float mean = 0.0f;
+    for (int i = 0; i < HISTORY_SIZE; i++){
+      x[a][i] = src[a][(history_index + i) % HISTORY_SIZE];
+      mean += x[a][i];
+    }
+    mean /= HISTORY_SIZE;
+    for (int i = 0; i < HISTORY_SIZE; i++){
+      x[a][i] -= mean;
+    }
+  }
+
+  // Zero-lag energy (normalization)
+  float r0 = 0.0f;
+  for (int a = 0; a < 3; a++){
+    for (int i = 0; i < HISTORY_SIZE; i++){
+      r0 += x[a][i] * x[a][i];
+    }
+  }
+
+  // Too little variance: nothing to correlate (avoids amplifying noise)
+  if (r0 / HISTORY_SIZE < 1e-4f){
+    periodicity = 0.0f;
+    period_freq_hz = 0.0f;
+    periodic = false;
+    return;
+  }
+
+  float best = 0.0f;
+  int bestLag = 0;
+
+  for (int lag = PERIOD_MIN_LAG; lag <= PERIOD_MAX_LAG; lag++){
+    float r = 0.0f;
+    for (int a = 0; a < 3; a++){
+      for (int i = 0; i + lag < HISTORY_SIZE; i++){
+        r += x[a][i] * x[a][i + lag];
+      }
+    }
+    // Compensate for fewer overlapping samples at larger lags
+    float norm = (r / (HISTORY_SIZE - lag)) / (r0 / HISTORY_SIZE);
+    if (norm > best){
+      best = norm;
+      bestLag = lag;
+    }
+  }
+
+  periodicity = best;
+  period_freq_hz = bestLag ? (float)SAMPLE_RATE_HZ / bestLag : 0.0f;
+  periodic = best >= PERIOD_THRESHOLD;
 }
 
 bool SendSignal(){
@@ -359,6 +549,8 @@ extern "C" void TIMER4_IRQHandler(){
 
   if (NRF_TIMER4->EVENTS_COMPARE[0]){
     NRF_TIMER4->EVENTS_COMPARE[0] = 0;
-    MakeAReading = true;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(sampleSem, &woken);
+    portYIELD_FROM_ISR(woken);
   }
 }
