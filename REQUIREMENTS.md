@@ -69,7 +69,7 @@ Only one task (the Arduino loop) may print, so lines never interleave mid-line.
 | S2 | MUST | `#INFO fw= fs= win= hop= arange= grange=` is printed at boot and within 1 s of receiving `i`. `fs` is the sample rate in Hz (25-104); `win` and `hop` are in samples. | contract, dump |
 | S3 | MUST | Raw telemetry for **every** sample: `ax ay az` (g, 3 decimals), `gx gy gz` (dps, 1 decimal, bias removed), `amag` = \|a\| (g), `gmag` = \|w\| (dps). Timestamps are device `millis()`. | contract, teleplot |
 | S4 | MUST | Feature telemetry once per hop: `energy p2p domf rhythm score state` (see D1). The app also sends `arms` and `grms` (the per-hop intensity and rotation the detector gates on). | contract `--stage full` |
-| S5 | MUST | `#STAT up= state= ble= sub= drop= clip= batt= led=` every 5000 +/- 300 ms. `batt` is percent or `-1`. `led` counts LED pattern steps since boot (L6). | contract |
+| S5 | MUST | `#STAT up= state= ble= sub= drop= clip= batt= led=` every 5000 +/- 300 ms. `batt` is percent, or `-1` when no cell is detected (on USB power without a LiPo the charger makes VBAT swing between about 3.7 and 4.1 V, which `SynapGauge` recognizes). `led` counts LED pattern steps since boot (L6). | contract |
 | S6 | MUST | Event tags, each with `t=`: `#PRE` (pre-alert started), `#EVT id= conf= dur=` (confirmed event, conf 0-100, dur in s), `#CLR id=` (event over), `#CAN` (pre-alert cancelled), `#TEST id=`, `#ACK`, `#FAULT code=`. Also `#RES id=` (jerking resumed during cooldown: same event, no new `#EVT`) and `#ARM` (cooldown over). | scn:\*, dump |
 | S7 | MUST | Serial commands (one character, newline optional): `i` info, `t` test alert (full alert path incl. BLE and snapshot), `d` dump snapshot, `a` acknowledge, `c` cancel pre-alert, `r` toggle raw telemetry. Unknown characters print `#CMD unknown=<c>`. | dump |
 | S8 | MUST | Dump format: `#DUMP id= n= fs=`, then `n` rows `ax,ay,az,gx,gy,gz` in g and dps, then `#END id=`. | dump |
@@ -128,7 +128,7 @@ A hop is **cold** when `arms` < 0.25 g (hysteresis against the 0.6 g trigger).
 3 consecutive hot hops raise the pre-alert, 10 hot hops in total confirm the event (about 10 s of jerking, so roughly 10-12 s after onset), 2 cold hops cancel a pre-alert, 5 cold hops clear an alarm, and 30 cold hops end the cooldown.
 `score` is 50 when every gated feature sits exactly at its threshold and 100 at twice the threshold; `conf` in `#EVT` is the mean score of the hot hops.
 
-`pio test -e native` runs 20 host tests on synthetic motion through the same code: feature accuracy, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion and vigorous arrhythmic motion (no event).
+`pio test -e native` runs 20 detector host tests (`test/test_detector`) on synthetic motion through the same code: feature accuracy, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion and vigorous arrhythmic motion (no event).
 Running and brushing are printed as characterisation without asserting: in the synthetic model, running **does** trigger an event, because cadence and arm swing fall inside the clonic band.
 Expect the same on the wrist; it is the known limitation to report in the PDF unless the `run` scenario shows otherwise.
 Synthetic tests prove the logic and timing, not real-world detection: only the worn scenario runs below can do that.

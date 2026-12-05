@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <SynapBLE.h>
 #include <SynapBattery.h>
+#include <SynapGauge.h>
 #include <SynapLED.h>
 #include <SynapProto.h>
 
@@ -12,10 +13,14 @@ namespace {
 constexpr const char* FW = "ble-bringup-0.1";
 constexpr uint32_t STAT_PERIOD_MS = 5000;     // S5
 constexpr uint32_t BLE_STATUS_PERIOD_MS = 10000;  // B6
+constexpr uint32_t BATT_SAMPLE_PERIOD_MS = 1000;  // SynapGauge samples at 1 Hz
 constexpr uint32_t TEST_ALARM_MS = 1000;
 
 uint16_t alertId = 0;
 uint32_t lastStat = 0;
+uint32_t lastBattSample = 0;
+int lastVbatMv = -1;
+synap::BatteryGauge gauge;
 uint32_t lastBleStatus = 0;
 uint32_t testAlarmUntil = 0;
 bool wasConnected = false;
@@ -96,16 +101,20 @@ void loop() {
   }
 
   uint32_t now = millis();
+  if (now - lastBattSample >= BATT_SAMPLE_PERIOD_MS) {
+    lastBattSample += BATT_SAMPLE_PERIOD_MS;
+    lastVbatMv = SynapBattery::milliVolts();
+    gauge.add(lastVbatMv);
+  }
   if (now - lastStat >= STAT_PERIOD_MS) {
     lastStat += STAT_PERIOD_MS;
-    int mv = SynapBattery::milliVolts();
     SynapProto::tag("STAT", "up=%lu state=0 ble=%u sub=%u drop=0 clip=0 batt=%d vbat=%d led=%lu",
                     upSeconds(), SynapBLE::connected(), SynapBLE::alertSubscribed(),
-                    SynapBattery::percent(mv), mv, (unsigned long)SynapLED::steps());
+                    gauge.percent(), lastVbatMv, (unsigned long)SynapLED::steps());
   }
   if (now - lastBleStatus >= BLE_STATUS_PERIOD_MS) {
     lastBleStatus += BLE_STATUS_PERIOD_MS;
-    int pct = SynapBattery::percent(SynapBattery::milliVolts());
+    int pct = gauge.percent();
     if (pct >= 0) SynapBLE::setBattery(pct);
     SynapBLE::sendStatus(0, pct, upSeconds());
   }

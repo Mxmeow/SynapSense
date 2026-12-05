@@ -7,9 +7,8 @@ namespace SynapBattery {
 
 // Configures the pins. VBAT_ENABLE stays LOW: HIGH would expose P0.31 to the full cell voltage.
 void begin();
+// One raw VBAT reading. On USB power without a cell this reads the charger probing for a
+// cell, not a battery: feed readings to synap::BatteryGauge, which detects that case.
 int milliVolts();
-// 0..100 from a linear 3.3-4.2 V map, or -1 if nothing plausible is connected. Only an
-// estimate: on USB power without a cell this reads the charger output.
-int percent(int mv);
 
 }  // namespace SynapBattery

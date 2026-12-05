@@ -13,7 +13,9 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `firmware/src/app` | **The detection firmware**: IMU -> 10 s window -> GTC detector -> LED + BLE alert + serial/Teleplot |
 | `firmware/lib/SynapDetect` | GTC detector, pure C++ (also runs on the Mac): features per 1 s hop, staged state machine, every threshold in `DetectorConfig` |
 | `firmware/test/test_detector` | 20 host unit tests of the detector on synthetic motion (`pio test -e native`) |
-| `firmware/lib/SynapBattery` | LiPo voltage estimate (shared by `app` and `ble_bringup`) |
+| `firmware/lib/SynapBattery` | Raw VBAT reading (shared by `app` and `ble_bringup`) |
+| `firmware/lib/SynapGauge` | Battery percent from VBAT, reporting unknown when no cell is connected (pure C++, host-tested) |
+| `firmware/test/test_gauge` | 8 host unit tests of the battery gauge, including the measured no-cell VBAT pattern |
 | `firmware/lib/SynapIMU` | Interrupt-driven IMU driver: INT1 data-ready, 52 Hz nominal (measured at boot, 54.0 Hz on our board), +/-16 g, +/-2000 dps, gyro bias, drop/clip counters |
 | `firmware/lib/SynapRecorder` | 10 s ring buffer, event snapshot, chunked `#DUMP` |
 | `firmware/lib/SynapBLE` | The BLE contract: SynapSense service (ALERT/STATUS/CONTROL), Battery and Device Info services |
@@ -50,7 +52,7 @@ On the phone, install **nRF Connect for Mobile** (Nordic Semiconductor, free, iO
 From `firmware/` (`pio` is `~/.platformio/penv/bin/pio`):
 
 ```sh
-pio test -e native                        # detector unit tests on the Mac, no board, ~5 s
+pio test -e native                        # detector and battery-gauge unit tests on the Mac, no board, ~8 s
 pio run -e app -e imu_bringup -e ble_bringup   # build everything
 pio run -e app -t upload                  # flash the detection firmware (close Teleplot / monitors first)
 pio device monitor                        # plain serial monitor at 115200
@@ -85,7 +87,7 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
 - BLE numbers: alert latency 33-44 ms, STATUS every 10.0 s, re-advertising 0.1-0.2 s after disconnect.
 - BLE setup in this room loses about 1 in 30 connections to a supervision timeout (reason 0x08, radio environment; the LF crystal config is correct). `check_ble.py` retries once and reports it as a SHOULD warning.
 - Fixed on hardware: gyro bias was averaged before the gyro settled (4.1 dps residual, now 0.1); `fs` now reports the measured IMU rate (54.03 Hz); CONTROL is readable so its `Control` label is visible.
-- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 20/20, and planted bugs in the confirmation count, the one-event-per-episode rule and the rhythm gate are each caught by a test.
+- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 28/28 (20 detector, 8 battery gauge), and planted bugs in the detector (the confirmation count, the one-event-per-episode rule and the rhythm gate) are each caught by a test.
 - `app` on the board (step 8): `contract` 38/38 with 0 warnings; `dump` 10/10; `check_ble.py --serial auto` 32/32 with alert latency 32-45 ms. Each detector hop takes 3.9 ms (`dsp_us`) against 18.5 ms between samples, no drops, and the 4 KB loop stack keeps 2.3 KB free (`stack_free`).
 - Axis signs confirmed (A6): az reads +1.02 g with the board flat chip side up and -0.95 g chip side down.
 - The first `app` upload left the bootloader wedged; a USB replug fixed it (see Upload troubleshooting).

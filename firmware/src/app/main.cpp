@@ -11,6 +11,7 @@
 #include <SynapBLE.h>
 #include <SynapBattery.h>
 #include <SynapDetect.h>
+#include <SynapGauge.h>
 #include <SynapIMU.h>
 #include <SynapLED.h>
 #include <SynapProto.h>
@@ -22,11 +23,13 @@ constexpr const char* FW = "synapsense-0.1";
 constexpr uint16_t ODR = 52;                       // nominal IMU rate; fs is measured (A3)
 constexpr uint32_t STAT_PERIOD_MS = 5000;          // S5
 constexpr uint32_t BLE_STATUS_PERIOD_MS = 10000;   // B6
+constexpr uint32_t BATT_SAMPLE_PERIOD_MS = 1000;   // SynapGauge samples at 1 Hz
 constexpr uint32_t ALARM_HOLD_AFTER_CLEAR_MS = 60000;  // L4
 constexpr uint32_t TEST_FLASH_MS = 1000;
 constexpr uint8_t STATE_FAULT = 4;
 
 synap::Detector detector;
+synap::BatteryGauge gauge;
 SynapRecorder recorder;
 
 bool imuOk = false;
@@ -39,6 +42,8 @@ uint32_t alarmReleaseAt = 0;  // 0: hold until ACK
 uint32_t testFlashUntil = 0;
 uint32_t lastStat = 0;
 uint32_t lastBleStatus = 0;
+uint32_t lastBattSample = 0;
+int lastVbatMv = -1;  // latest raw VBAT reading, for #STAT vbat= diagnostics
 uint32_t dspMaxUs = 0;  // longest detector hop since the last #STAT (D8)
 
 uint32_t upSeconds() { return millis() / 1000; }
@@ -209,21 +214,25 @@ void periodic() {
   }
   if (testFlashUntil != 0 && (int32_t)(now - testFlashUntil) >= 0) testFlashUntil = 0;
 
+  if (now - lastBattSample >= BATT_SAMPLE_PERIOD_MS) {
+    lastBattSample += BATT_SAMPLE_PERIOD_MS;
+    lastVbatMv = SynapBattery::milliVolts();
+    gauge.add(lastVbatMv);
+  }
   if (now - lastStat >= STAT_PERIOD_MS) {
     lastStat += STAT_PERIOD_MS;
-    int mv = SynapBattery::milliVolts();
     // stack_free: lowest free bytes ever seen on the 4 KB loop-task stack.
     SynapProto::tag("STAT",
                     "up=%lu state=%u ble=%u sub=%u drop=%lu clip=%lu batt=%d vbat=%d led=%lu dsp_us=%lu stack_free=%lu",
                     upSeconds(), stateCode(), SynapBLE::connected(), SynapBLE::alertSubscribed(),
-                    SynapIMU::dropCount(), SynapIMU::clipCount(), SynapBattery::percent(mv), mv,
+                    SynapIMU::dropCount(), SynapIMU::clipCount(), gauge.percent(), lastVbatMv,
                     (unsigned long)SynapLED::steps(),
                     (unsigned long)dspMaxUs, (unsigned long)(uxTaskGetStackHighWaterMark(nullptr) * 4));
     dspMaxUs = 0;
   }
   if (now - lastBleStatus >= BLE_STATUS_PERIOD_MS) {
     lastBleStatus += BLE_STATUS_PERIOD_MS;
-    int pct = SynapBattery::percent(SynapBattery::milliVolts());
+    int pct = gauge.percent();
     if (pct >= 0) SynapBLE::setBattery(pct);
     SynapBLE::sendStatus(stateCode(), pct, upSeconds());
   }
