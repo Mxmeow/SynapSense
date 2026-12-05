@@ -84,6 +84,9 @@ int period_counter = 0;
 // Seizure-like movement detection
 float acceleration_rms = 0.0f;
 float gyro_rms = 0.0f;
+float combined_score = 0.0f;         // accel/threshold + gyro/threshold (>=1 = intense)
+float combined_periodicity = 0.0f;   // amplitude-weighted blend of both periodicities
+float combined_freq_hz = 0.0f;
 const char* event_source = "";   // which sensor(s) triggered: A, G or AG
 bool alertSent = false;          // BLE notification delivered for this event
 bool eventActive = false;        // suspected event declared (drives LED)
@@ -428,6 +431,16 @@ void ReadData(){
   Serial.print(">AccelPeriodicity,Periodicity:");
   Serial.println(accel_periodicity);
 
+  // Combined (shaking + rotation together)
+  Serial.print(">CombinedScore,Combined:");
+  Serial.println(combined_score);
+
+  Serial.print(">CombinedNeeded,Combined:");
+  Serial.println(1.0f);
+
+  Serial.print(">CombinedPeriodicity,Periodicity:");
+  Serial.println(combined_periodicity);
+
   Serial.print(">Periodic,State:");
   Serial.println(periodic ? 1 : 0);
 
@@ -495,16 +508,32 @@ void CheckForSeizures(){
     bool accelHit = accelHigh && accel_periodic;
     bool gyroHit = gyroHigh && gyro_periodic;
 
+    // Combined: moderate shaking PLUS moderate rotation also counts even if
+    // neither passes its own threshold. Amplitudes are normalized to their
+    // thresholds and added; periodicity is blended, weighted by amplitude.
+    float na = acceleration_rms / RMS_THRESHOLD;
+    float ng = gyro_rms / GYRO_RMS_THRESHOLD;
+    combined_score = na + ng;
+    combined_periodicity = (combined_score > 0.0f)
+      ? (na * accel_periodicity + ng * gyro_periodicity) / combined_score
+      : 0.0f;
+    combined_freq_hz = (na * accel_periodicity >= ng * gyro_periodicity)
+      ? accel_freq_hz : gyro_freq_hz;
+    bool combinedHit = combined_score >= 1.0f &&
+                       combined_periodicity >= PERIOD_THRESHOLD;
+
     // Report the frequency of the qualifying sensor (stronger one if both)
     if (accelHit && (!gyroHit || accel_periodicity >= gyro_periodicity)){
       period_freq_hz = accel_freq_hz;
     } else if (gyroHit){
       period_freq_hz = gyro_freq_hz;
+    } else if (combinedHit){
+      period_freq_hz = combined_freq_hz;
     }
 
     // Persistence: intense AND rhythmic motion must be sustained
-    if (accelHit || gyroHit){
-      event_source = (accelHit && gyroHit) ? "AG" : (accelHit ? "A" : "G");
+    if (accelHit || gyroHit || combinedHit){
+      event_source = (accelHit && !gyroHit) ? "A" : (gyroHit && !accelHit) ? "G" : "AG";
       if (persist_count < PERSIST_EVALS) persist_count++;
     } else {
       persist_count = 0;
@@ -523,8 +552,9 @@ void CheckForSeizures(){
   }
 
   // Reset (hysteresis) once movement subsides
-  if (acceleration_rms < RMS_RESET_THRESHOLD &&
-      gyro_rms < GYRO_RMS_RESET_THRESHOLD){
+  // (combined reset score uses the reset thresholds, mirroring the trigger)
+  if (acceleration_rms / RMS_RESET_THRESHOLD +
+      gyro_rms / GYRO_RMS_RESET_THRESHOLD < 1.0f){
     eventActive = false;
     alertSent = false;
     persist_count = 0;
