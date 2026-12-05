@@ -25,11 +25,11 @@ namespace synap {
 
 // Every tunable number of the detector, in one place (D4). Tune with the scenario runs.
 struct DetectorConfig {
-  float fLow = 1.5f;          // Hz, slowest clonic jerking counted as rhythmic
+  float fLow = 2.5f;          // Hz, slowest jerking counted (jogging arm swing measured ~2.3 Hz)
   float fHigh = 8.0f;         // Hz, fastest
   float accelOn = 0.6f;       // g RMS of dynamic acceleration for a hot hop
   float accelOff = 0.25f;     // g RMS below which a hop is cold (motion stopped)
-  float gyroOn = 150.0f;      // dps RMS for a hot hop
+  float gyroOn = 250.0f;      // dps RMS for a hot hop (measured: seizure >= 330, brushing/jogging ~180-210)
   float rhythmOn = 0.4f;      // 0..1 autocorrelation peak for a hot hop
   uint16_t preHops = 3;       // consecutive hot hops to raise the pre-alert
   uint16_t confirmHops = 10;  // hot hops in total (incl. preHops) to confirm the event

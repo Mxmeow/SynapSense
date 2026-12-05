@@ -114,24 +114,25 @@ The detector is staged: features per window, then a candidate stage (pre-alert),
 ### 4.1 Implementation (`firmware/lib/SynapDetect`)
 
 One decision per hop of 1 s, over a 256-sample window (4.7 s at 54 Hz).
-A hop is **hot** only if all four hold (D3); the numbers are the `DetectorConfig` defaults (D4), to be tuned with the scenario runs:
+A hop is **hot** only if all four hold (D3); the numbers are the `DetectorConfig` defaults (D4), tuned on the worn scenario runs (section 4.3):
 
 | Feature | Computed over | Hot if |
 | --- | --- | --- |
 | `arms`: RMS of dynamic acceleration (gravity removed) | last hop | >= 0.6 g |
-| `grms`: RMS of angular rate | last hop | >= 150 dps |
+| `grms`: RMS of angular rate | last hop | >= 250 dps |
 | `rhythm`: peak of the normalised 3-axis autocorrelation | window | >= 0.4 |
-| `domf`: frequency of that peak | window | 1.5-8 Hz |
+| `domf`: frequency of that peak | window | 2.5-8 Hz |
 
 The autocorrelation runs on the detrended acceleration vector, not on \|a\|, because the magnitude of a sinusoid oscillates at twice its frequency.
 A hop is **cold** when `arms` < 0.25 g (hysteresis against the 0.6 g trigger).
 3 consecutive hot hops raise the pre-alert, 10 hot hops in total confirm the event (about 10 s of jerking, so roughly 10-12 s after onset), 2 cold hops cancel a pre-alert, 5 cold hops clear an alarm, and 30 cold hops end the cooldown.
 `score` is 50 when every gated feature sits exactly at its threshold and 100 at twice the threshold; `conf` in `#EVT` is the mean score of the hot hops.
 
-`pio test -e native` runs 20 detector host tests (`test/test_detector`) on synthetic motion through the same code: feature accuracy, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion and vigorous arrhythmic motion (no event).
-Running and brushing are printed as characterisation without asserting: in the synthetic model, running **does** trigger an event, because cadence and arm swing fall inside the clonic band.
-Expect the same on the wrist; it is the known limitation to report in the PDF unless the `run` scenario shows otherwise.
-Synthetic tests prove the logic and timing, not real-world detection: only the worn scenario runs below can do that.
+`pio test -e native` runs the same code on the Mac in two suites.
+`test/test_detector` (22 tests) uses synthetic motion: feature accuracy, a 2 Hz rhythm staying out of band, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion, and vigorous arrhythmic and quasi-rhythmic motion (no event).
+Its seizure-like signals are scaled to the rotation measured on the wrist (600 dps peak).
+`test/test_recorded` (11 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing, which is printed as the known limitation below.
+Planted bugs in the confirmation count, the one-event-per-episode rule, the rotation threshold and the rhythm threshold are each caught by a test.
 
 ### 4.2 Scenario table
 
@@ -153,6 +154,39 @@ Each run is logged to `tests/logs/<time>_<name>.log`, which is evidence for the 
 
 Expect `brush` and `run` to be the hardest false-alarm cases, since their motion is rhythmic in the same band.
 If they fail, keep the MUST scenarios passing and list them as known limitations in the PDF; that is the honest outcome the project description anticipates.
+
+### 4.3 Scenario results and tuning (2026-12-05, board worn on the wrist)
+
+The first round ran with the original defaults (rotation >= 150 dps, rhythm band 1.5-8 Hz).
+All MUST scenarios passed, but `run` and `brush` each raised a confirmed event.
+
+| Scenario | Round 1, original defaults (on the board) | Same recordings, tuned defaults (replay) | Round 2, tuned defaults (on the board) |
+| --- | --- | --- | --- |
+| `rest`, `desk`, `walk`, `impacts` | 0 events, 0 pre-alerts | 0 events, 0 pre-alerts | - |
+| `short_shake` | 1 pre-alert, cancelled 4 s after the shake (5 s hot) | same | - |
+| `seizure` | 1 `#EVT` 11.5 s after jerking began, conf 93 | 1 `#EVT` 12 s after jerking began | 1 `#EVT` 10.9 s after jerking began, conf 97 |
+| `tonic_clonic` | 1 `#EVT` 12 s after clonic onset (20 s after tonic onset), conf 88 | 1 `#EVT` 12 s after clonic onset | - |
+| `run` | **1 `#EVT`** at 13 s (false alarm) | 0 events, 0 pre-alerts | 0 events, 0 pre-alerts |
+| `brush` | **1 `#EVT`** at 15 s (false alarm) | 1 pre-alert only (7 s hot), no event | **1 `#EVT`** (brushed harder: see below) |
+| `cancel` | `#PRE`, user `#CAN` 0.2 s later, 0 `#EVT` | not replayed (needs the live cancel) | - |
+
+What separated them, per hop while the motion was strong and rhythmic:
+
+| Motion | Rhythm frequency (median) | Rotation RMS (10th percentile / median) |
+| --- | --- | --- |
+| `seizure` | 6.6 Hz | 392 / 481 dps |
+| `tonic_clonic` (clonic part) | 6.0 Hz | 326 / 436 dps |
+| `run` | 2.3 Hz | 147 / 210 dps |
+| `brush` | 3.5 Hz | 135 / 180 dps |
+
+Raising the band floor to 2.5 Hz removes jogging cadence, and raising the rotation threshold to 250 dps removes ordinary brushing.
+Both leave margin on the seizure side: the weakest seizure hops still rotated at about 330 dps.
+
+In round 2 the second brushing run was much more vigorous for its first 14 s (about 4 Hz, 290-580 dps, rhythm 0.41-0.52, 1.0-1.6 g) and confirmed an event.
+That motion sits inside the seizure feature region.
+Excluding it would need rotation >= 300 dps and rhythm >= 0.5, which passes all recordings but leaves the `tonic_clonic` run (typical rhythm 0.55) with almost no margin.
+We kept 250 dps and 0.4 and accept vigorous brushing as a known false alarm: the 3 s pre-alert gives the wearer about 7 s to send `CANCEL` before the event is confirmed.
+Limitations to state in the PDF: very vigorous tooth-brushing can raise a false alarm (mitigated by cancelling the pre-alert); the thresholds come from one person simulating seizures, so a gentler real convulsion could fall below 250 dps; the tonic phase is not detected, only the clonic jerking; and clonic jerking slower than 2.5 Hz from the outset would not be counted (once an event is confirmed, slowing jerks do not clear it, because clearing needs the arm to go still).
 
 ## 5. Local alert LED (L)
 

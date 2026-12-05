@@ -19,6 +19,9 @@ namespace {
 
 constexpr float FS = 54.03f;  // measured on our board
 constexpr float PI_F = 3.14159265f;
+// Seizure-like synthetic motion is scaled to what the board measured on the wrist (test_recorded):
+// shaking to simulate a seizure gave 330-680 dps RMS, so 600 dps peak (~440 dps RMS) here.
+constexpr float SHAKE_DPS = 600;
 
 struct Motion {
   float a[3];
@@ -80,7 +83,7 @@ struct Clonic {
       if (tau > 0.16f) continue;
       // 80 ms jerk, then an 80 ms rebound at half strength.
       float s = tau < 0.08f ? sinf(PI_F * tau / 0.08f) : -0.5f * sinf(PI_F * (tau - 0.08f) / 0.08f);
-      m = add(m, amps[i] * s, 0.5f * amps[i] * s, 0.3f * amps[i] * s, 500 * s, 150 * s, 80 * s);
+      m = add(m, amps[i] * s, 0.5f * amps[i] * s, 0.3f * amps[i] * s, 1000 * s, 300 * s, 160 * s);
     }
     return m;
   }
@@ -147,7 +150,7 @@ void report(const char* name, const Run& r) {
 // ------------------------------------------------------------------ features
 
 void test_features_sinusoid_frequency_and_rhythm() {
-  for (float f : {2.0f, 3.0f, 5.0f, 7.0f}) {
+  for (float f : {3.0f, 4.0f, 5.0f, 7.0f}) {
     Detector d;
     d.begin(FS);
     Rng rng;
@@ -160,6 +163,19 @@ void test_features_sinusoid_frequency_and_rhythm() {
     TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.05f * f + 0.1f, f, d.features().domf, msg);
     TEST_ASSERT_TRUE_MESSAGE(d.features().rhythm > 0.8f, msg);
   }
+}
+
+void test_features_slow_rhythm_out_of_band() {
+  // 2 Hz is below fLow (jogging arm swing measured ~2.3 Hz), so it must not count as clonic rhythm.
+  Detector d;
+  d.begin(FS);
+  Rng rng;
+  for (int i = 0; i < 6 * FS; i++) {
+    Motion m = shake(i / FS, 2.0f, 1.0f, SHAKE_DPS, rng);
+    d.push(m.a[0], m.a[1], m.a[2], m.g[0], m.g[1], m.g[2]);
+  }
+  TEST_ASSERT_FALSE(d.features().hot);
+  TEST_ASSERT_TRUE(d.features().domf == 0 || d.features().domf >= d.config().fLow);
 }
 
 void test_features_intensity_units() {
@@ -238,7 +254,7 @@ void test_impacts_no_alerts() {
 
 void test_short_shake_no_event() {
   Run r = simulate(40, [](float t, Rng& rng) {
-    return (t >= 10 && t < 15) ? shake(t, 4.0f, 2.0f, 350, rng) : still(rng);
+    return (t >= 10 && t < 15) ? shake(t, 4.0f, 2.0f, SHAKE_DPS, rng) : still(rng);
   });
   report("short_shake", r);
   TEST_ASSERT_EQUAL(0, r.count(Transition::Confirmed));
@@ -267,7 +283,7 @@ void test_seizure_clonic_detected_once() {
 void test_seizure_simulated_by_shaking_detected_once() {
   // How a person simulates a seizure for check_serial.py scenario seizure.
   Run r = simulate(70, [](float t, Rng& rng) {
-    return (t >= 10 && t < 40) ? shake(t, 4.0f, 1.5f, 300, rng) : still(rng);
+    return (t >= 10 && t < 40) ? shake(t, 4.0f, 1.5f, SHAKE_DPS, rng) : still(rng);
   });
   check_one_episode("seizure (operator shaking 4 Hz)", r, 10, 40);
 }
@@ -289,7 +305,7 @@ void test_tonic_clonic_detected_once() {
 
 void test_long_seizure_single_event() {
   Run r = simulate(150, [](float t, Rng& rng) {
-    return (t >= 10 && t < 130) ? shake(t, 3.0f + 1.5f * sinf(t / 20), 1.5f, 300, rng) : still(rng);
+    return (t >= 10 && t < 130) ? shake(t, 3.0f + 1.5f * sinf(t / 20), 1.5f, SHAKE_DPS, rng) : still(rng);
   });
   check_one_episode("long seizure 120 s", r, 10, 130);
 }
@@ -297,7 +313,7 @@ void test_long_seizure_single_event() {
 void test_brief_pause_stays_one_event() {
   Run r = simulate(80, [](float t, Rng& rng) {
     bool on = (t >= 10 && t < 25) || (t >= 28 && t < 45);  // 3 s pause mid-seizure
-    return on ? shake(t, 4.0f, 1.5f, 300, rng) : still(rng);
+    return on ? shake(t, 4.0f, 1.5f, SHAKE_DPS, rng) : still(rng);
   });
   check_one_episode("seizure with a 3 s pause", r, 10, 45);
 }
@@ -307,7 +323,7 @@ void test_lull_resumes_same_event() {
   // still one event (D5), with a second #CLR when it finally stops.
   Run r = simulate(90, [](float t, Rng& rng) {
     bool on = (t >= 10 && t < 35) || (t >= 43 && t < 60);
-    return on ? shake(t, 4.0f, 1.5f, 300, rng) : still(rng);
+    return on ? shake(t, 4.0f, 1.5f, SHAKE_DPS, rng) : still(rng);
   });
   report("seizure with an 8 s lull", r);
   TEST_ASSERT_EQUAL(1, r.count(Transition::Confirmed));
@@ -318,7 +334,7 @@ void test_lull_resumes_same_event() {
 void test_two_episodes_two_events() {
   Run r = simulate(160, [](float t, Rng& rng) {
     bool on = (t >= 10 && t < 40) || (t >= 100 && t < 130);
-    return on ? shake(t, 4.0f, 1.5f, 300, rng) : still(rng);
+    return on ? shake(t, 4.0f, 1.5f, SHAKE_DPS, rng) : still(rng);
   });
   report("two episodes 60 s apart", r);
   TEST_ASSERT_EQUAL(2, r.count(Transition::Confirmed));
@@ -326,7 +342,7 @@ void test_two_episodes_two_events() {
 
 void test_user_cancel_prevents_event() {
   Run r = simulate(60, [](float t, Rng& rng) {
-    return (t >= 10 && t < 40) ? shake(t, 4.0f, 1.5f, 300, rng) : still(rng);
+    return (t >= 10 && t < 40) ? shake(t, 4.0f, 1.5f, SHAKE_DPS, rng) : still(rng);
   }, true);
   report("cancel at pre-alert", r);
   TEST_ASSERT_EQUAL(1, r.count(Transition::PreAlert));
@@ -350,6 +366,39 @@ void test_vigorous_arrhythmic_motion_no_event() {
     return add(still(rng), ar.x[0], ar.x[1], ar.x[2], ar.x[3], ar.x[4], ar.x[5]);
   });
   report("vigorous arrhythmic motion", r);
+  TEST_ASSERT_EQUAL(0, r.count(Transition::Confirmed));
+}
+
+void test_vigorous_quasi_rhythmic_motion_no_event() {
+  // Strong motion with a weak, wandering 4 Hz tendency (rummaging, scrubbing a pan): an AR(2)
+  // process whose autocorrelation peaks inside the clonic band at only ~0.25. Intensity,
+  // rotation and dominant frequency all qualify, so only the rhythm threshold rejects it (D3).
+  struct Ar2 {
+    float x1[6] = {0, 0, 0, 0, 0, 0}, x2[6] = {0, 0, 0, 0, 0, 0};
+  };
+  static Ar2 ar;
+  ar = Ar2();
+  const float theta = 2 * PI_F * 4.0f / FS, rr = 0.90f;
+  const float p1 = 2 * rr * cosf(theta), p2 = -rr * rr;
+  // Stationary variance of AR(2) per unit innovation variance.
+  const float var1 = (1 - p2) / ((1 + p2) * ((1 - p2) * (1 - p2) - p1 * p1));
+  static float k1, k2;
+  k1 = p1, k2 = p2;
+  static float innov;
+  innov = 1.0f / sqrtf(var1);
+  Run r = simulate(60, [](float t, Rng& rng) {
+    if (t < 10 || t >= 40) return still(rng);
+    const float sd[6] = {1.0f, 1.0f, 1.0f, SHAKE_DPS / 1.5f, SHAKE_DPS / 1.5f, SHAKE_DPS / 1.5f};
+    float v[6];
+    for (int i = 0; i < 6; i++) {
+      float x = k1 * ar.x1[i] + k2 * ar.x2[i] + rng.gauss(sd[i] * innov);
+      ar.x2[i] = ar.x1[i];
+      ar.x1[i] = x;
+      v[i] = x;
+    }
+    return add(still(rng), v[0], v[1], v[2], v[3], v[4], v[5]);
+  });
+  report("vigorous quasi-rhythmic motion", r);
   TEST_ASSERT_EQUAL(0, r.count(Transition::Confirmed));
 }
 
@@ -391,6 +440,7 @@ void tearDown() {}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_features_sinusoid_frequency_and_rhythm);
+  RUN_TEST(test_features_slow_rhythm_out_of_band);
   RUN_TEST(test_features_intensity_units);
   RUN_TEST(test_features_rest_is_cold_and_arrhythmic);
   RUN_TEST(test_rest_no_alerts);
@@ -407,6 +457,7 @@ int main() {
   RUN_TEST(test_two_episodes_two_events);
   RUN_TEST(test_user_cancel_prevents_event);
   RUN_TEST(test_vigorous_arrhythmic_motion_no_event);
+  RUN_TEST(test_vigorous_quasi_rhythmic_motion_no_event);
   RUN_TEST(test_weak_shaking_below_threshold_no_event);
   RUN_TEST(test_characterise_running);
   RUN_TEST(test_characterise_brushing);

@@ -12,7 +12,8 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `firmware/platformio.ini` | Board, framework and environments: `app` (default), `imu_bringup`, `ble_bringup`, `native` (host tests) |
 | `firmware/src/app` | **The detection firmware**: IMU -> 10 s window -> GTC detector -> LED + BLE alert + serial/Teleplot |
 | `firmware/lib/SynapDetect` | GTC detector, pure C++ (also runs on the Mac): features per 1 s hop, staged state machine, every threshold in `DetectorConfig` |
-| `firmware/test/test_detector` | 20 host unit tests of the detector on synthetic motion (`pio test -e native`) |
+| `firmware/test/test_detector` | 22 host unit tests of the detector on synthetic motion (`pio test -e native`) |
+| `firmware/test/test_recorded`, `firmware/test/fixtures` | Replays motion recorded on the wrist (scenario runs) through the detector and checks each scenario's expected outcome |
 | `firmware/lib/SynapBattery` | Raw VBAT reading (shared by `app` and `ble_bringup`) |
 | `firmware/lib/SynapGauge` | Battery percent from VBAT, reporting unknown when no cell is connected (pure C++, host-tested) |
 | `firmware/test/test_gauge` | 8 host unit tests of the battery gauge, including the measured no-cell VBAT pattern |
@@ -27,7 +28,10 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `tests/check_ble.py` | BLE contract checks, with this Mac acting as the phone |
 | `tests/sim_device.py`, `tests/selftest.py` | Simulated device on a pty and a self-test proving the serial checker catches each fault |
 | `tests/synap_contract.py` | Every limit and format the checkers use (keep in sync with `REQUIREMENTS.md`) |
+| `tests/make_fixtures.py` | Turns scenario logs into `firmware/test/fixtures` for `test_recorded` |
 | `tests/logs/` | One log per checker run; attach to the report |
+| `phone/` | **iPhone app** (SwiftUI): auto-connects to the board, lock-screen notifications for every alert with Cancel/Acknowledge buttons, status card, alert history. See "Phone app" below |
+| `phone/GlenKit` | The BLE protocol and alert-to-notification logic as a Swift package, tested on the Mac (`swift test`) |
 
 How detection works is summarised in REQUIREMENTS.md section 4.1; the thresholds are in `firmware/lib/SynapDetect/SynapDetect.h`.
 
@@ -46,13 +50,37 @@ How detection works is summarised in REQUIREMENTS.md section 4.1; the thresholds
 To rebuild the Python environment: `python3 -m venv tests/.venv && tests/.venv/bin/pip install -r tests/requirements.txt`.
 
 On the phone, install **nRF Connect for Mobile** (Nordic Semiconductor, free, iOS or Android).
+It is still the reference tool for the phone checklist (REQUIREMENTS.md 6.4); the SynapSense app below is for everyday use.
+
+## Phone app (iPhone)
+
+`phone/` is a SwiftUI app that replaces the manual nRF Connect setup.
+It finds the board by its service UUID, connects, subscribes to ALERT and STATUS, reads the stored alert (B7), and reconnects by itself, also in the background (`bluetooth-central` background mode).
+Every alert becomes a notification: PRE carries an "I'm OK - cancel" button (sends `CANCEL`) and EVT/CLR an "Acknowledge" button (sends `ACK`, clears delivered notifications).
+A link that stays down for 20 s raises a "Lost connection" notification.
+The screen shows the board state as a colored card (with a "No heartbeat" warning after 25 s without STATUS), TEST/ACK/CANCEL buttons, and a persistent alert history with a Clear action.
+
+Build and install (needs Xcode and a free Apple ID; a free-account install expires after 7 days, re-run from Xcode to renew):
+
+```sh
+brew install xcodegen                     # once
+cd phone && xcodegen && open SynapSense.xcodeproj
+```
+
+In Xcode: select the SynapSense target, Signing & Capabilities, choose your Team (your Apple ID).
+If Xcode says the bundle identifier is taken, change `PRODUCT_BUNDLE_IDENTIFIER` in `phone/project.yml` and run `xcodegen` again.
+Plug in the iPhone, pick it as the run destination, press Run.
+On the iPhone: Settings, General, VPN & Device Management, trust your developer certificate; enable Developer Mode if asked; allow Bluetooth and notifications on first launch.
+The board accepts one connection: disconnect nRF Connect and stop `check_ble.py` first.
+
+`cd phone/GlenKit && swift test` runs the protocol and notification-logic tests on the Mac (11 cases, using payloads seen on the board).
 
 ## Commands
 
 From `firmware/` (`pio` is `~/.platformio/penv/bin/pio`):
 
 ```sh
-pio test -e native                        # detector and battery-gauge unit tests on the Mac, no board, ~8 s
+pio test -e native                        # detector, battery-gauge and recorded-motion tests on the Mac, no board, ~8 s
 pio run -e app -e imu_bringup -e ble_bringup   # build everything
 pio run -e app -t upload                  # flash the detection firmware (close Teleplot / monitors first)
 pio device monitor                        # plain serial monitor at 115200
@@ -87,8 +115,11 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
 - BLE numbers: alert latency 33-44 ms, STATUS every 10.0 s, re-advertising 0.1-0.2 s after disconnect.
 - BLE setup in this room loses about 1 in 30 connections to a supervision timeout (reason 0x08, radio environment; the LF crystal config is correct). `check_ble.py` retries once and reports it as a SHOULD warning.
 - Fixed on hardware: gyro bias was averaged before the gyro settled (4.1 dps residual, now 0.1); `fs` now reports the measured IMU rate (54.03 Hz); CONTROL is readable so its `Control` label is visible.
-- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 28/28 (20 detector, 8 battery gauge), and planted bugs in the detector (the confirmation count, the one-event-per-episode rule and the rhythm gate) are each caught by a test.
+- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 41/41 (22 detector, 8 battery gauge, 11 recorded-motion replays), and planted bugs in the detector (the confirmation count, the one-event-per-episode rule, the rotation and the rhythm thresholds) are each caught by a test.
 - `app` on the board (step 8): `contract` 38/38 with 0 warnings; `dump` 10/10; `check_ble.py --serial auto` 32/32 with alert latency 32-45 ms. Each detector hop takes 3.9 ms (`dsp_us`) against 18.5 ms between samples, no drops, and the 4 KB loop stack keeps 2.3 KB free (`stack_free`).
 - Axis signs confirmed (A6): az reads +1.02 g with the board flat chip side up and -0.95 g chip side down.
 - The first `app` upload left the bootloader wedged; a USB replug fixed it (see Upload troubleshooting).
-- Still open: steps 5, 7 and 9-12 (Teleplot and LEDs by eye, phone checklist, motion scenarios, live BLE alert), all needing someone to handle or wear the board.
+- Phone checklist and LED patterns checked by eye on an iPhone (nRF Connect): `TST`, `PRE` -> `EVT` -> `CLR`, `ACK`, user `CANCEL`.
+- All 10 motion scenarios run worn on the wrist: every MUST passed with the original thresholds, while `run` and `brush` raised false alarms.
+  Retuned (rotation >= 250 dps, rhythm band 2.5-8 Hz) and re-run on the board: `seizure` 1 event 10.9 s after onset, `run` 0 events; very vigorous brushing still raises one, accepted as a documented limitation (REQUIREMENTS.md section 4.3).
+- Still open: check the battery gauge with a LiPo attached.
