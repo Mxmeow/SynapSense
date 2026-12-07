@@ -130,4 +130,6 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
   Host tests 43/43, `selftest.py` 16/16, all three envs build with 0 warnings.
   On the board (`run_all.sh --upload`): `contract` 39/39, `dump` 10/10, `fault` 7/7 (stall reported 1.1 s after the IMU supply was cut, recovered after 3.2 s, samples back at 54.0 Hz), BLE 32/32 with alert latency 36-45 ms.
   A detector hop now takes about 6 ms (`dsp_us` 5.9-6.8 ms, in ~1 ms ticks; 3.9 ms before the FFT), 11.7 ms on the very first hop while arduinoFFT builds its window table, against 18.5 ms between samples: no drops.
+- 2026-12-07 evening: firmware comments (machine code unchanged), the scenario runner waits for MONITOR, and `run_all.sh` on the board passes with 0 warnings (host tests 44/44, selftest 17/17).
+  Worn: `seizure` confirmed 9.2 s after onset; `tonic_clonic` confirmed 4.9 s after the clonic onset with fast jerking, and missed twice with slow (about 2 Hz) arm swings, the documented limitation (REQUIREMENTS.md 4.3).
 - Battery gauge checked with the LiPo attached: `batt=-1` for the first 30 s by design, then a steady 36 % at VBAT 3.62-3.64 V. The percentage is a linear 3.3-4.2 V estimate.

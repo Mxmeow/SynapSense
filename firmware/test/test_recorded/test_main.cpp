@@ -125,6 +125,10 @@ void test_recorded_run_2() { expect_no_event("run_2"); }
 // overlaps the seizure features and raises an event. Printed, not asserted; the user cancels it
 // during the pre-alert.
 void test_recorded_brush_vigorous_characterisation() { replay("brush_vigorous"); }
+// Known limitation, REQUIREMENTS.md 4.3: clonic jerking at ~2.2 Hz and ~190 dps (2026-12-07 run)
+// sits below the 2.5 Hz / 250 dps thresholds, exactly where jogging was measured, and is missed.
+// Printed, not asserted.
+void test_recorded_tonic_clonic_slow_characterisation() { replay("tonic_clonic_slow"); }
 
 }  // namespace
 
@@ -144,5 +148,6 @@ int main() {
   RUN_TEST(test_recorded_seizure_2);
   RUN_TEST(test_recorded_run_2);
   RUN_TEST(test_recorded_brush_vigorous_characterisation);
+  RUN_TEST(test_recorded_tonic_clonic_slow_characterisation);
   return UNITY_END();
 }

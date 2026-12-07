@@ -134,7 +134,7 @@ A hop is **cold** when `arms` < 0.25 g (hysteresis against the 0.6 g trigger).
 `pio test -e native` runs the same code on the Mac in two suites.
 `test/test_detector` (24 tests) uses synthetic motion: feature accuracy, a 2 Hz rhythm staying out of band (and reported at 2 Hz), orientation invariance (the same swing along x, y, z and diagonally gives the same features), Euclidean units for `energy`, `p2p` and `jerk`, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion, and vigorous arrhythmic and quasi-rhythmic motion (no event).
 Its seizure-like signals are scaled to the rotation measured on the wrist (600 dps peak).
-`test/test_recorded` (11 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing, which is printed as the known limitation below.
+`test/test_recorded` (12 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing and slow (about 2 Hz) clonic jerking, which are printed as the known limitations below.
 Planted bugs in the confirmation count, the one-event-per-episode rule, the rotation threshold, the rhythm threshold, a single-axis FFT and an FFT of \|a - mean(a)\| are each caught by a test (the last one by eight, including both recorded seizures).
 
 ### 4.2 Scenario table
@@ -189,6 +189,16 @@ In round 2 the second brushing run was much more vigorous for its first 14 s (ab
 That motion sits inside the seizure feature region.
 Excluding it would need rotation >= 300 dps and rhythm >= 0.5, which passes all recordings but leaves the `tonic_clonic` run (typical rhythm 0.55) with almost no margin.
 We kept 250 dps and 0.4 and accept vigorous brushing as a known false alarm: the 3 s pre-alert gives the wearer about 7 s to send `CANCEL` before the event is confirmed.
+
+Round 3 (2026-12-07, firmware with the FFT feature and IMU recovery, same thresholds):
+
+| Scenario | Result on the wrist |
+| --- | --- |
+| `seizure` | 1 `#EVT` 9.2 s after jerking began, conf 95; cleared 6 s after stopping |
+| `tonic_clonic`, two runs with slow, large arm swings | **Missed**: the jerking was 1.9-2.5 Hz at 120-300 dps (typically about 2.2 Hz, 190 dps), below the 2.5 Hz / 250 dps thresholds and the same as jogging (2.3 Hz, 210 dps). Saved as the `tonic_clonic_slow` replay (printed, not asserted). |
+| `tonic_clonic`, fast jerking as the script asks (6.1 Hz, about 1300 dps) | 1 `#EVT` 4.9 s after the clonic onset, conf 90. The tonic phase was performed with shaking (4.8 Hz), so this run does not show tonic insensitivity; round 1 does. |
+
+The two missed runs are the slow-convulsion limitation in practice: on the wrist, jerking at about 2 per second is indistinguishable from jogging by these features, so catching it would bring back the jogging and brushing false alarms.
 Limitations to state in the PDF: very vigorous tooth-brushing can raise a false alarm (mitigated by cancelling the pre-alert); the thresholds come from one person simulating seizures, so a gentler real convulsion could fall below 250 dps; the tonic phase is not detected, only the clonic jerking; and clonic jerking slower than 2.5 Hz from the outset would not be counted (once an event is confirmed, slowing jerks do not clear it, because clearing needs the arm to go still).
 
 ### 4.4 Combining x, y and z: Euclidean geometry, applied in the right place (2026-12-07)
