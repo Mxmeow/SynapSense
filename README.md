@@ -24,7 +24,6 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `firmware/lib/SynapProto` | Serial line protocol: Teleplot lines, `#TAG` lines, command input |
 | `firmware/src/imu_bringup` | Streams the IMU to Teleplot in the contract format; proves acquisition and the data window |
 | `firmware/src/ble_bringup` | Full BLE contract with a TEST alert; proves the phone link |
-| `phone/` | iPhone app (SwiftUI, CoreBluetooth): finds the board by service UUID, shows alerts and status, posts notifications. `GlenKit` parses the BLE payloads (`cd phone/GlenKit && swift test`); generate the Xcode project with `cd phone && xcodegen` |
 | `tests/check_serial.py` | Serial contract, dump and detection scenario checks |
 | `tests/check_ble.py` | BLE contract checks, with this Mac acting as the phone |
 | `tests/sim_device.py`, `tests/selftest.py` | Simulated device on a pty and a self-test proving the serial checker catches each fault |
@@ -33,6 +32,7 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `tests/logs/` | One log per checker run; attach to the report |
 | `phone/` | **iPhone app** (SwiftUI): auto-connects to the board, lock-screen notifications for every alert with Cancel/Acknowledge buttons, status card, alert history. See "Phone app" below |
 | `phone/GlenKit` | The BLE protocol and alert-to-notification logic as a Swift package, tested on the Mac (`swift test`) |
+| `case/` | **3D-printed enclosure** (STEP): watch body with reset and LED holes, bottom cover, reset plunger, USB-C plug. See `case/README.md` |
 
 How detection works is summarised in REQUIREMENTS.md section 4.1; the thresholds are in `firmware/lib/SynapDetect/SynapDetect.h`.
 
