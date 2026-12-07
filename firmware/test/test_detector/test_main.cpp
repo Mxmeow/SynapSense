@@ -13,6 +13,7 @@
 #include <vector>
 
 using synap::Detector;
+using synap::Features;
 using synap::Transition;
 
 namespace {
@@ -174,8 +175,64 @@ void test_features_slow_rhythm_out_of_band() {
     Motion m = shake(i / FS, 2.0f, 1.0f, SHAKE_DPS, rng);
     d.push(m.a[0], m.a[1], m.a[2], m.g[0], m.g[1], m.g[2]);
   }
+  // The FFT reports the true 2 Hz (before, domf could only read inside the band); the hop is not
+  // hot because there is no rhythm inside the band.
+  char msg[64];
+  snprintf(msg, sizeof(msg), "domf=%.2f", d.features().domf);
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.2f, 2.0f, d.features().domf, msg);
   TEST_ASSERT_FALSE(d.features().hot);
-  TEST_ASSERT_TRUE(d.features().domf == 0 || d.features().domf >= d.config().fLow);
+}
+
+// Runs 6 s of a 4 Hz, 1 g swing along `dir` (unit vector) on top of gravity, returns the features.
+Features swingAlong(float dx, float dy, float dz) {
+  Detector d;
+  d.begin(FS);
+  Rng rng;
+  for (int i = 0; i < 6 * FS; i++) {
+    float t = i / FS, s = sinf(2 * PI_F * 4.0f * t), c = cosf(2 * PI_F * 4.0f * t);
+    Motion m = add(still(rng), dx * s, dy * s, dz * s, SHAKE_DPS * c, 0, 0);
+    d.push(m.a[0], m.a[1], m.a[2], m.g[0], m.g[1], m.g[2]);
+  }
+  return d.features();
+}
+
+void test_features_orientation_invariant() {
+  // REQUIREMENTS 4.4: the same swing must give the same features whichever way the wrist points,
+  // including perpendicular to gravity (where |a| barely changes) and along it. An analysis of one
+  // axis, of |a|, or of |a - mean| would fail at least one of these.
+  const float r = 0.70710678f;
+  const float dirs[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {r, 0, r}};
+  Features ref = swingAlong(1, 0, 0);
+  for (auto& v : dirs) {
+    Features f = swingAlong(v[0], v[1], v[2]);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "dir (%.2f,%.2f,%.2f): domf=%.2f rhythm=%.2f arms=%.3f energy=%.3f", v[0], v[1], v[2],
+             f.domf, f.rhythm, f.accelRms, f.energy);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.15f, 4.0f, f.domf, msg);
+    TEST_ASSERT_TRUE_MESSAGE(f.rhythm > 0.8f, msg);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.03f * ref.accelRms, ref.accelRms, f.accelRms, msg);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.03f * ref.energy, ref.energy, f.energy, msg);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.03f * ref.jerk, ref.jerk, f.jerk, msg);
+  }
+}
+
+void test_features_euclidean_units() {
+  // A 1 g sine along one axis at 3 Hz: energy = A^2/2 = 0.5 g^2, p2p = 2A = 2 g, and
+  // jerk = RMS of da/dt = A * 2*pi*f / sqrt(2) = 13.3 g/s (first difference: 2 fs sin(pi f/fs)).
+  Detector d;
+  d.begin(FS);
+  Rng rng;
+  for (int i = 0; i < 6 * FS; i++) {
+    Motion m = add(still(rng), sinf(2 * PI_F * 3.0f * i / FS), 0, 0, 0, 0, 0);
+    d.push(m.a[0], m.a[1], m.a[2], m.g[0], m.g[1], m.g[2]);
+  }
+  const Features& f = d.features();
+  float jerk = 2 * FS * sinf(PI_F * 3.0f / FS) / sqrtf(2.0f);
+  char msg[96];
+  snprintf(msg, sizeof(msg), "energy=%.3f p2p=%.3f jerk=%.2f (expect %.2f)", f.energy, f.p2p, f.jerk, jerk);
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.02f, 0.5f, f.energy, msg);
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.05f, 2.0f, f.p2p, msg);
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.03f * jerk, jerk, f.jerk, msg);
 }
 
 void test_features_intensity_units() {
@@ -441,6 +498,8 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_features_sinusoid_frequency_and_rhythm);
   RUN_TEST(test_features_slow_rhythm_out_of_band);
+  RUN_TEST(test_features_orientation_invariant);
+  RUN_TEST(test_features_euclidean_units);
   RUN_TEST(test_features_intensity_units);
   RUN_TEST(test_features_rest_is_cold_and_arrhythmic);
   RUN_TEST(test_rest_no_alerts);

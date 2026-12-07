@@ -1,5 +1,7 @@
 #include "SynapDetect.h"
 
+#include <arduinoFFT.h>
+
 #include <math.h>
 
 namespace synap {
@@ -41,12 +43,48 @@ bool Detector::push(float ax, float ay, float az, float gx, float gy, float gz) 
   return true;
 }
 
+// Dominant frequency of the detrended 3-axis window with arduinoFFT (course quick-start guide,
+// FFT 2): Hann window, forward FFT per axis, power re^2 + im^2 summed over the axes. The sum is
+// the squared Euclidean norm of the 3-D spectrum, so a rhythm counts the same whichever way the
+// wrist points. Peak search over domfSearchLo..domfSearchHi with parabolic interpolation between
+// bins (resolution fs/N = 0.21 Hz at 54 Hz).
+float Detector::dominantFrequency(const float* x, const float* y, const float* z, float energy) {
+  const uint16_t N = WINDOW;
+  static float re[WINDOW], im[WINDOW], power[WINDOW / 2 + 1];
+  static ArduinoFFT<float> fft(re, im, WINDOW, 1.0f, true);  // true: cache the window factors
+  if (energy < 1e-6f) return 0;
+  const float* axes[3] = {x, y, z};
+  for (uint16_t k = 0; k <= N / 2; k++) power[k] = 0;
+  for (const float* v : axes) {
+    for (uint16_t i = 0; i < N; i++) {
+      re[i] = v[i];
+      im[i] = 0;
+    }
+    fft.windowing(FFTWindow::Hann, FFTDirection::Forward);
+    fft.compute(FFTDirection::Forward);
+    // Power directly: complexToMagnitude() would take a square root we would undo.
+    for (uint16_t k = 0; k <= N / 2; k++) power[k] += re[k] * re[k] + im[k] * im[k];
+  }
+  const float bin = fs_ / N;
+  int lo = (int)ceilf(cfg_.domfSearchLo / bin), hi = (int)floorf(cfg_.domfSearchHi / bin);
+  if (lo < 1) lo = 1;
+  if (hi > N / 2 - 1) hi = N / 2 - 1;
+  if (hi < lo) return 0;
+  int best = lo;
+  for (int k = lo + 1; k <= hi; k++)
+    if (power[k] > power[best]) best = k;
+  float a = power[best - 1], b = power[best], c = power[best + 1];
+  float denom = a - 2 * b + c;
+  float d = denom < 0 ? 0.5f * (a - c) / denom : 0;
+  return ((float)best + d) * bin;
+}
+
 void Detector::computeFeatures() {
   const uint16_t N = WINDOW;
   // Scratch buffers, chronological order. Static so the loop task's stack stays small.
   static float dx[WINDOW], dy[WINDOW], dz[WINDOW], e[WINDOW];
 
-  float sx = 0, sy = 0, sz = 0, smag = 0, smag2 = 0, mmin = 1e9f, mmax = -1e9f;
+  float sx = 0, sy = 0, sz = 0;
   for (uint16_t i = 0; i < N; i++) {
     uint16_t k = (uint16_t)((head_ + i) % N);
     dx[i] = ax_[k];
@@ -55,26 +93,22 @@ void Detector::computeFeatures() {
     sx += dx[i];
     sy += dy[i];
     sz += dz[i];
-    float m = sqrtf(dx[i] * dx[i] + dy[i] * dy[i] + dz[i] * dz[i]);
-    smag += m;
-    smag2 += m * m;
-    if (m < mmin) mmin = m;
-    if (m > mmax) mmax = m;
   }
-  float mean = smag / N;
-  f_.energy = smag2 / N - mean * mean;
-  if (f_.energy < 0) f_.energy = 0;
-  f_.p2p = mmax - mmin;
 
-  // Last hop: intensity about the hop's own mean (removes gravity), and rotation.
+  // Last hop: intensity about the hop's own mean (removes gravity), rotation, and jerk.
   const uint16_t h = hop_ < N ? hop_ : N;
-  float hx = 0, hy = 0, hz = 0, gs = 0;
+  float hx = 0, hy = 0, hz = 0, gs = 0, js = 0;
   for (uint16_t i = N - h; i < N; i++) {
     hx += dx[i];
     hy += dy[i];
     hz += dz[i];
     gs += gsq_[(head_ + i) % N];
+    if (i > N - h) {
+      float a = dx[i] - dx[i - 1], b = dy[i] - dy[i - 1], c = dz[i] - dz[i - 1];
+      js += a * a + b * b + c * c;
+    }
   }
+  f_.jerk = h > 1 ? fs_ * sqrtf(js / (h - 1)) : 0;
   hx /= h;
   hy /= h;
   hz /= h;
@@ -88,16 +122,20 @@ void Detector::computeFeatures() {
 
   // Rhythm: normalised autocorrelation of the detrended 3-axis acceleration over the window.
   // Using the vector (not |a|) keeps the true jerk frequency; |a| would double it.
-  float mx = sx / N, my = sy / N, mz = sz / N, total = 0;
+  float mx = sx / N, my = sy / N, mz = sz / N, total = 0, emax = 0;
   for (uint16_t i = 0; i < N; i++) {
     dx[i] -= mx;
     dy[i] -= my;
     dz[i] -= mz;
-    e[i] = dx[i] * dx[i] + dy[i] * dy[i] + dz[i] * dz[i];
+    e[i] = dx[i] * dx[i] + dy[i] * dy[i] + dz[i] * dz[i];  // squared Euclidean distance from the mean
     total += e[i];
+    if (e[i] > emax) emax = e[i];
   }
+  f_.energy = total / N;
+  f_.p2p = 2 * sqrtf(emax);
   f_.rhythm = 0;
-  f_.domf = 0;
+  f_.rhythmf = 0;
+  f_.domf = dominantFrequency(dx, dy, dz, total);
   int lmin = (int)floorf(fs_ / cfg_.fHigh);
   int lmax = (int)ceilf(fs_ / cfg_.fLow);
   if (lmin < 2) lmin = 2;
@@ -126,7 +164,7 @@ void Detector::computeFeatures() {
           float denom = r[L - 1] - 2 * r[L] + r[L + 1];
           float d = denom < 0 ? 0.5f * (r[L - 1] - r[L + 1]) / denom : 0;
           f_.rhythm = clamp01(r[L]);
-          f_.domf = fs_ / ((float)L + d);
+          f_.rhythmf = fs_ / ((float)L + d);
           break;
         }
       }
@@ -136,8 +174,11 @@ void Detector::computeFeatures() {
   float c = clamp01(f_.accelRms / (2 * cfg_.accelOn)) + clamp01(f_.gyroRms / (2 * cfg_.gyroOn)) +
             clamp01(f_.rhythm / (2 * cfg_.rhythmOn));
   f_.score = (uint8_t)lroundf(100 * c / 3);
+  // domf is reported, not gated: a seizure with large slow limb movement can put the strongest
+  // spectral peak below the band while its jerks still form a clear in-band rhythm.
+  // rhythmf trims the lag search's rounding at the band edges (lag 22 = 2.46 Hz at 54 Hz).
   f_.hot = f_.accelRms >= cfg_.accelOn && f_.gyroRms >= cfg_.gyroOn && f_.rhythm >= cfg_.rhythmOn &&
-           f_.domf >= cfg_.fLow && f_.domf <= cfg_.fHigh;
+           f_.rhythmf >= cfg_.fLow && f_.rhythmf <= cfg_.fHigh;
   f_.cold = f_.accelRms < cfg_.accelOff;
 }
 

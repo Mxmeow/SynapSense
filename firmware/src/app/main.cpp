@@ -199,6 +199,7 @@ void onSample(const SynapIMU::Sample& s) {
   b.add("rhythm", s.t_ms, f.rhythm, 3);
   b.add("arms", s.t_ms, f.accelRms, 3);
   b.add("grms", s.t_ms, f.gyroRms, 1);
+  b.add("jerk", s.t_ms, f.jerk, 1);
   b.add("score", s.t_ms, f.score, 0);
   b.add("state", s.t_ms, (float)stateCode(), 0);
   b.flush();

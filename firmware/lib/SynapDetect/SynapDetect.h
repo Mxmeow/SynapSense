@@ -10,6 +10,17 @@
 //   - rotation:  RMS of angular rate over the last hop             >= gyroOn
 //   - rhythm:    peak of the 3-axis autocorrelation of the window   >= rhythmOn
 //                at a lag inside the clonic band fLow..fHigh
+// Reported each hop but not gated: energy, p2p, jerk, and domf, the dominant frequency of the
+// window's spectrum (arduinoFFT). domf shows the true frequency even outside the band (jogging
+// reads ~2.3 Hz), while the in-band rhythm decides: gating on domf would also reject a seizure
+// whose slow, large limb movement outweighs its jerks in the spectrum.
+// The three axes are always combined with Euclidean geometry, never analysed one at a time
+// (a wrist turns, so any single axis can miss the motion). Intensity uses the Euclidean length
+// of the dynamic vector a - mean(a). Frequency and rhythm use the vector itself: the spectrum is
+// the sum of the three axes' power spectra (the squared Euclidean norm of the 3-D spectrum) and
+// the autocorrelation is the dot product a(t).a(t+L). Never the FFT of |a| or |a - mean(a)|:
+// taking the length first rectifies the motion and reports twice the jerk frequency.
+// See REQUIREMENTS.md section 4.4.
 // Persistence turns hot hops into states:
 //   MONITOR --preHops consecutive hot--> CANDIDATE (#PRE, pre-alert)
 //   CANDIDATE --confirmHops hot in total--> ALARM (#EVT)        or --cold--> MONITOR (#CAN)
@@ -25,8 +36,10 @@ namespace synap {
 
 // Every tunable number of the detector, in one place (D4). Tune with the scenario runs.
 struct DetectorConfig {
-  float fLow = 2.5f;          // Hz, slowest jerking counted (jogging arm swing measured ~2.3 Hz)
+  float fLow = 2.5f;          // Hz, slowest jerking counted (jogging cadence measured ~2.3 Hz)
   float fHigh = 8.0f;         // Hz, fastest
+  float domfSearchLo = 1.0f;  // Hz, FFT peak search range for the reported domf: wider than the
+  float domfSearchHi = 12.0f; //     band so out-of-band motion shows its true frequency
   float accelOn = 0.6f;       // g RMS of dynamic acceleration for a hot hop
   float accelOff = 0.25f;     // g RMS below which a hop is cold (motion stopped)
   float gyroOn = 250.0f;      // dps RMS for a hot hop (measured: seizure >= 330, brushing/jogging ~180-210)
@@ -52,12 +65,14 @@ enum class Transition : uint8_t {
 };
 
 struct Features {
-  float energy = 0;    // variance of |a| over the window, g^2
-  float p2p = 0;       // peak-to-peak |a| over the window, g
-  float domf = 0;      // dominant rhythm frequency, Hz (0 if none in band)
+  float energy = 0;    // mean squared Euclidean distance |a - mean(a)|^2 over the window, g^2
+  float p2p = 0;       // 2 x the largest |a - mean(a)| over the window, g (peak-to-peak of a swing)
+  float domf = 0;      // dominant frequency of the 3-axis acceleration spectrum (FFT), Hz; 0 if none
   float rhythm = 0;    // autocorrelation peak in the clonic band, 0..1
-  float accelRms = 0;  // dynamic acceleration RMS over the last hop, g
-  float gyroRms = 0;   // angular rate RMS over the last hop, dps
+  float rhythmf = 0;   // frequency of that peak (autocorrelation lag), Hz
+  float accelRms = 0;  // RMS of |a - mean(a)| over the last hop, g
+  float gyroRms = 0;   // RMS of |w| over the last hop, dps
+  float jerk = 0;      // RMS of |da/dt| over the last hop, g/s
   uint8_t score = 0;   // 0..100; 50 when every feature sits exactly at its threshold
   bool hot = false;
   bool cold = false;
@@ -93,6 +108,7 @@ class Detector {
 
  private:
   void computeFeatures();
+  float dominantFrequency(const float* x, const float* y, const float* z, float energy);
   void step();
 
   DetectorConfig cfg_;
