@@ -405,6 +405,32 @@ def list_scenarios() -> None:
         print(f"{name:<13} {sc['level']:<7} {sc['expect']:<7} {dur:>4} s    " + " | ".join(s[0] for s in sc["steps"]))
 
 
+def wait_until_monitoring(sess: Session, timeout: float = 90) -> bool:
+    """A scenario must start in MONITOR. After an earlier event the board stays in COOLDOWN until it
+    has seen 30 s of stillness, and jerking then resumes that event (#RES) instead of raising a new
+    #EVT, so the run would fail for a reason that has nothing to do with detection."""
+    mark = sess.mark()
+    t0 = time.monotonic()
+    states = []
+    while not states and time.monotonic() - t0 < 6:  # state comes once per second once the window is full
+        time.sleep(0.5)
+        states = series(sess.since(mark), "state")
+    if not states:
+        return True  # no detector on this firmware (imu_bringup): nothing to wait for
+    if states[-1].value == 0:
+        return True
+    print(f"\n  The board is still in state {states[-1].value:.0f} ({C.STATES.get(int(states[-1].value), '?')}) "
+          "from an earlier event.\n  Hold your arm STILL until it re-arms (about 30 s)...", flush=True)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        time.sleep(1)
+        states = series(sess.since(mark), "state")
+        if states and states[-1].value == 0:
+            print("  Re-armed (MONITOR). Starting.", flush=True)
+            return True
+    return False
+
+
 def run_scenario(sess: Session, name: str, prompt: bool) -> C.Report:
     sc = SCENARIOS[name]
     level = sc["level"]
@@ -415,6 +441,11 @@ def run_scenario(sess: Session, name: str, prompt: bool) -> C.Report:
         print(f"  step {i}: {text} ({secs} s)")
     if prompt:
         input("Press Enter when ready...")
+    if not wait_until_monitoring(sess):
+        rep.check("D", "board in MONITOR (state 0) at the start", False,
+                  "still in an earlier event's alarm or cooldown after 90 s; hold still and run again", level=level)
+        return rep
+    if prompt:
         for n in (3, 2, 1):
             print(f"  {n}...", flush=True)
             time.sleep(1)

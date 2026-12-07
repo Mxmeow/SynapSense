@@ -34,6 +34,7 @@ CASES = [
     ("IMU never recovers", ["--stage", "full", "--fault", "norecover"], ["fault"], 1, ["A1"]),
     ("silent IMU stall", ["--stage", "full", "--fault", "nofault"], ["fault"], 1, ["A1"]),
     ("scenario seizure, healthy", ["--motion", "seizure"], ["scenario", "seizure", "--no-prompt"], 0, []),
+    ("scenario seizure, starts in cooldown", ["--motion", "seizure", "--fault", "cooldown"], ["scenario", "seizure", "--no-prompt"], 0, []),
     ("scenario seizure, double alert", ["--motion", "seizure", "--fault", "double"], ["scenario", "seizure", "--no-prompt"], 1, ["D"]),
     ("scenario short_shake, healthy", ["--motion", "short_shake"], ["scenario", "short_shake", "--no-prompt"], 0, []),
     ("scenario seizure, missed", ["--motion", "rest"], ["scenario", "seizure", "--no-prompt"], 1, ["D"]),

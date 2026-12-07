@@ -13,6 +13,7 @@ Motion follows --motion, timed from the first 'i' command (check_serial.py sends
   --fault ledstuck #STAT led counter never moves (frozen LED timer) -> L6 must fail
   --fault norecover after 'f' the IMU never comes back            -> A1 must fail
   --fault nofault   after 'f' samples stop but no #FAULT is raised -> A1 must fail
+  --fault cooldown  start in COOLDOWN from an earlier event (re-arms after 15 still s)
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ class Sim:
         self.motion_t0: float | None = None
         self.n = 0
         self.amag_hist: list[float] = []
-        self.state = 0
+        self.state = 3 if args.fault == "cooldown" else 0
         self.hot_hops = 0
         self.cold_hops = 0
         self.evt_id = 0
@@ -160,7 +161,7 @@ def main() -> None:
     ap.add_argument("--stage", choices=["imu", "full"], default="full")
     ap.add_argument("--motion", choices=list(SCRIPTS), default="rest")
     ap.add_argument("--fault", choices=["none", "rate", "gap", "nochan", "noinfo", "drop", "double", "ledstuck",
-                                        "norecover", "nofault"], default="none")
+                                        "norecover", "nofault", "cooldown"], default="none")
     ap.add_argument("--seconds", type=float, default=600)
     args = ap.parse_args()
 
