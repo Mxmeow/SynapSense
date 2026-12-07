@@ -20,6 +20,8 @@ void tag(const char* name, const char* fmt, ...) {
   Serial.write(line, n);
 }
 
+// Prints a float with integer arithmetic: scale by 10^decimals, round, then print the whole and
+// fractional parts as integers (1.2345 with 3 decimals -> 1235 -> "1" "." "235").
 size_t fmtFixed(char* out, size_t len, float value, uint8_t decimals) {
   static const int32_t POW10[] = {1, 10, 100, 1000, 10000};
   if (decimals > 4) decimals = 4;
@@ -37,6 +39,8 @@ size_t fmtFixed(char* out, size_t len, float value, uint8_t decimals) {
   return n > 0 ? (size_t)n : 0;
 }
 
+// Collects a sample's Teleplot lines in one buffer and sends them in a single USB write. One
+// write per line would cost a USB transfer each, eight times per sample.
 void TeleBatch::add(const char* name, uint32_t t_ms, float value, uint8_t decimals) {
   char line[48];
   int n = snprintf(line, sizeof(line), ">%s:%lu:", name, (unsigned long)t_ms);

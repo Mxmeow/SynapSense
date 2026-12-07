@@ -25,6 +25,10 @@ void Detector::begin(float fs, const DetectorConfig& cfg) {
   suppressed_ = false;
 }
 
+// The window is a ring buffer: head_ is where the next sample goes, overwriting the oldest one,
+// so the last WINDOW samples are always kept without moving any data. Features are recomputed
+// every hop_ samples (1 s), so consecutive windows overlap by about 3.7 s: each decision sees the
+// last 4.7 s of motion, but a new decision comes every second.
 bool Detector::push(float ax, float ay, float az, float gx, float gy, float gz) {
   ax_[head_] = ax;
   ay_[head_] = ay;
@@ -48,8 +52,13 @@ bool Detector::push(float ax, float ay, float az, float gx, float gy, float gz) 
 // the squared Euclidean norm of the 3-D spectrum, so a rhythm counts the same whichever way the
 // wrist points. Peak search over domfSearchLo..domfSearchHi with parabolic interpolation between
 // bins (resolution fs/N = 0.21 Hz at 54 Hz).
+//
+// Why a window: the FFT treats the 4.7 s block as if it repeated forever, so the jump between
+// its last and first sample would smear a clean tone across many bins ("spectral leakage").
+// The Hann window fades both ends to zero, which keeps a rhythm's energy in a few bins.
 float Detector::dominantFrequency(const float* x, const float* y, const float* z, float energy) {
   const uint16_t N = WINDOW;
+  // Static: 2.5 KB of buffers would not fit next to everything else on the 4 KB loop-task stack.
   static float re[WINDOW], im[WINDOW], power[WINDOW / 2 + 1];
   static ArduinoFFT<float> fft(re, im, WINDOW, 1.0f, true);  // true: cache the window factors
   if (energy < 1e-6f) return 0;
@@ -65,7 +74,7 @@ float Detector::dominantFrequency(const float* x, const float* y, const float* z
     // Power directly: complexToMagnitude() would take a square root we would undo.
     for (uint16_t k = 0; k <= N / 2; k++) power[k] += re[k] * re[k] + im[k] * im[k];
   }
-  const float bin = fs_ / N;
+  const float bin = fs_ / N;  // bin k holds the power at frequency k * fs / N
   int lo = (int)ceilf(cfg_.domfSearchLo / bin), hi = (int)floorf(cfg_.domfSearchHi / bin);
   if (lo < 1) lo = 1;
   if (hi > N / 2 - 1) hi = N / 2 - 1;
@@ -73,6 +82,8 @@ float Detector::dominantFrequency(const float* x, const float* y, const float* z
   int best = lo;
   for (int k = lo + 1; k <= hi; k++)
     if (power[k] > power[best]) best = k;
+  // Parabolic interpolation: fit a parabola through the peak bin and its two neighbours and take
+  // its vertex. d (between -0.5 and +0.5 bins) refines the frequency below the 0.21 Hz bin width.
   float a = power[best - 1], b = power[best], c = power[best + 1];
   float denom = a - 2 * b + c;
   float d = denom < 0 ? 0.5f * (a - c) / denom : 0;
@@ -96,6 +107,11 @@ void Detector::computeFeatures() {
   }
 
   // Last hop: intensity about the hop's own mean (removes gravity), rotation, and jerk.
+  // Gravity is a constant 1 g that only changes as the wrist tilts, so over one second it is
+  // almost exactly the mean; what is left after subtracting the mean is the motion itself.
+  // RMS (root of the mean of the squares) turns that into one "how hard" number per second.
+  // Jerk is the rate of change of acceleration: the difference between neighbouring samples
+  // times fs (samples per second) gives g per second.
   const uint16_t h = hop_ < N ? hop_ : N;
   float hx = 0, hy = 0, hz = 0, gs = 0, js = 0;
   for (uint16_t i = N - h; i < N; i++) {
@@ -136,12 +152,22 @@ void Detector::computeFeatures() {
   f_.rhythm = 0;
   f_.rhythmf = 0;
   f_.domf = dominantFrequency(dx, dy, dz, total);
+
+  // Autocorrelation r(L): slide the window against a copy of itself shifted by L samples and
+  // measure how well they match (1 = identical, 0 = unrelated, -1 = opposite). Motion that
+  // repeats every L samples matches itself at that shift, and a lag of L samples is a rhythm of
+  // fs / L Hz, so the clonic band 2.5-8 Hz is lags lmin..lmax (7..22 at 54 Hz). Only the band's
+  // lags are computed. Unlike an FFT peak, this measures how regular the motion is, whatever the
+  // shape of each jerk.
   int lmin = (int)floorf(fs_ / cfg_.fHigh);
   int lmax = (int)ceilf(fs_ / cfg_.fLow);
   if (lmin < 2) lmin = 2;
   if (lmax > N / 2) lmax = N / 2;
   if (total > 1e-6f && lmax > lmin) {
     static float r[WINDOW / 2 + 2];
+    // At lag L only N - L samples overlap, so r(L) is normalised by the energy of just the two
+    // overlapping parts (a Pearson correlation): the first N - L samples ("head") and the last
+    // N - L ("tail"). Both shrink by one sample per extra lag, so they are updated in place.
     float head = total, tail = total;  // energy of t < N-L and of t >= L
     for (int L = 1; L <= lmax + 1; L++) {
       head -= e[N - L];
@@ -171,6 +197,8 @@ void Detector::computeFeatures() {
     }
   }
 
+  // score: each gated feature divided by twice its threshold (0.5 = exactly at the threshold,
+  // capped at 1), averaged and scaled to 0-100. Only for display and the #EVT confidence.
   float c = clamp01(f_.accelRms / (2 * cfg_.accelOn)) + clamp01(f_.gyroRms / (2 * cfg_.gyroOn)) +
             clamp01(f_.rhythm / (2 * cfg_.rhythmOn));
   f_.score = (uint8_t)lroundf(100 * c / 3);
@@ -179,8 +207,14 @@ void Detector::computeFeatures() {
   // rhythmf trims the lag search's rounding at the band edges (lag 22 = 2.46 Hz at 54 Hz).
   f_.hot = f_.accelRms >= cfg_.accelOn && f_.gyroRms >= cfg_.gyroOn && f_.rhythm >= cfg_.rhythmOn &&
            f_.rhythmf >= cfg_.fLow && f_.rhythmf <= cfg_.fHigh;
+  // Hysteresis: "cold" (motion stopped) uses a lower threshold than "hot" (0.25 g against
+  // 0.6 g). Motion hovering around one threshold would otherwise flip the state every second.
   f_.cold = f_.accelRms < cfg_.accelOff;
 }
+
+// One state-machine step per hop. Counters: hotRun_ = hot hops in a row, coldRun_ = cold hops in
+// a row, evidence_ = hot hops in the whole episode (gaps allowed). Requiring hot seconds to
+// persist is what separates a seizure from a brief shake or a single impact.
 
 void Detector::step() {
   tr_ = Transition::None;
@@ -192,6 +226,8 @@ void Detector::step() {
     hotRun_ = 0;
     coldRun_ = f_.cold ? (uint16_t)(coldRun_ + 1) : 0;
   }
+  // After the user cancels a pre-alert, the same motion is ignored until it stops (2 cold hops),
+  // or it would raise a new pre-alert a few seconds later.
   if (suppressed_) {
     if (coldRun_ >= cfg_.cancelColdHops) suppressed_ = false;
     hot = false;  // a cancelled episode must not re-trigger while it continues

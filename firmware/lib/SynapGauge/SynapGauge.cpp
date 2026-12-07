@@ -10,6 +10,9 @@ void BatteryGauge::add(int mv) {
   if (count_ < WINDOW) count_++;
 }
 
+// A real cell's voltage changes slowly, so the mean of the last minute is a steady reading.
+// With no cell, the charger keeps probing and the reading jumps by hundreds of mV, so a wide
+// spread in the window means "no battery" (-1) instead of a made-up percentage.
 int BatteryGauge::milliVolts() const {
   if (count_ < MIN_SAMPLES) return -1;
   int lo = samples_[0], hi = samples_[0];

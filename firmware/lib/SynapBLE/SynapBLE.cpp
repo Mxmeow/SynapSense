@@ -43,6 +43,9 @@ void onDisconnect(uint16_t, uint8_t reason) {
 }
 
 // Runs in the Bluefruit callback task; normalise and hand off to the application loop.
+// Bluefruit calls this from its own FreeRTOS task, which can run in the middle of the loop's
+// work. Changing detector or LED state from here would race with the loop, so the command is
+// copied into a queue (a thread-safe mailbox) and the loop acts on it in pollCommand().
 void onControlWrite(uint16_t, BLECharacteristic*, uint8_t* data, uint16_t len) {
   Cmd c = {};
   size_t n = 0;
@@ -112,6 +115,9 @@ uint8_t lastDisconnectReason() { return discReason; }
 
 bool alertSubscribed() { return isConnected && alertChr.notifyEnabled(); }
 
+// write() updates the value a phone gets when it reads the characteristic, so the last alert
+// can still be read after reconnecting (B7). notify() pushes it to a phone that subscribed.
+// The time is cut to 6 digits so the whole text always fits one 20-byte notification.
 bool sendAlert(const char* type, uint16_t id, uint8_t conf, uint32_t t_s) {
   char buf[MAX_PAYLOAD + 1];
   snprintf(buf, sizeof(buf), "%s,%u,%u,%lu", type, id, conf, (unsigned long)(t_s % 1000000UL));

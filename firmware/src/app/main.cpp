@@ -219,6 +219,11 @@ void onSample(const SynapIMU::Sample& s) {
   if (detector.transition() != synap::Transition::None) onTransition(detector.transition());
 }
 
+// Slow housekeeping, called every loop pass. Two timing idioms used here:
+//   - "(int32_t)(now - deadline) >= 0" asks "has the deadline passed?" and stays correct when
+//     millis() wraps around to 0 after 49.7 days; "now >= deadline" would not.
+//   - "last += PERIOD" instead of "last = now" keeps a steady 5 s / 10 s rhythm: a late pass
+//     does not push every later report back.
 void periodic() {
   uint32_t now = millis();
   if (alarmReleaseAt != 0 && (int32_t)(now - alarmReleaseAt) >= 0) {
@@ -234,7 +239,8 @@ void periodic() {
   }
   if (now - lastStat >= STAT_PERIOD_MS) {
     lastStat += STAT_PERIOD_MS;
-    // stack_free: lowest free bytes ever seen on the 4 KB loop-task stack.
+    // stack_free: lowest free bytes ever seen on the 4 KB loop-task stack (FreeRTOS reports it
+    // in 4-byte words, hence * 4). If it ever reached 0 the stack would overflow and crash.
     SynapProto::tag("STAT",
                     "up=%lu state=%u ble=%u sub=%u drop=%lu clip=%lu batt=%d vbat=%d led=%lu dsp_us=%lu stack_free=%lu",
                     upSeconds(), stateCode(), SynapBLE::connected(), SynapBLE::alertSubscribed(),
@@ -307,6 +313,9 @@ void setup() {
   updateLed();
 }
 
+// One pass: note BLE link changes, handle commands from USB and the phone, then sleep until the
+// IMU has a sample (at most 20 ms, so commands are never left waiting) and process it. The loop
+// is event-driven: it runs about 54 times a second, once per sample, and the CPU sleeps in between.
 void loop() {
   bool nowConnected = SynapBLE::connected();
   if (nowConnected != wasConnected) {

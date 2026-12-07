@@ -26,6 +26,10 @@ uint8_t who = 0;
 int32_t gyroBias[3] = {0, 0, 0};
 float measured = 0;
 
+// Interrupt service routine (ISR): runs the instant the IMU pulses INT1 ("new sample ready").
+// An ISR must be very short, so it only counts the pulse and gives a semaphore (a "go" flag
+// for FreeRTOS tasks). The loop task, asleep in waitSample(), wakes on it and does the slow
+// I2C read. Between samples the CPU has nothing to do and sleeps (E1).
 void onDataReady() {
   isrCount++;
   BaseType_t woken = pdFALSE;
@@ -36,6 +40,8 @@ void onDataReady() {
 bool readRaw(Sample& s) {
   uint8_t buf[12];
   if (imu.readRegisterRegion(buf, REG_OUTX_L_G, sizeof(buf)) != IMU_SUCCESS) return false;
+  // Each axis is a 16-bit signed (two's complement) number sent low byte first; join the two
+  // bytes, then the int16_t cast restores the sign.
   for (int i = 0; i < 3; i++) {
     s.g[i] = (int16_t)(buf[2 * i] | (buf[2 * i + 1] << 8));
     s.a[i] = (int16_t)(buf[6 + 2 * i] | (buf[6 + 2 * i + 1] << 8));
@@ -85,12 +91,16 @@ bool waitSample(Sample& out, uint32_t timeout_ms) {
   if (drdySem == nullptr) return false;
   if (xSemaphoreTake(drdySem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;
 
+  // The ISR counts every pulse; this counts every sample read. If more than one pulse arrived
+  // since the last read, the IMU overwrote samples before we got to them: those are drops (A4).
   uint32_t seen = isrCount;
   if (seen - handledCount > 1) drops += seen - handledCount - 1;
   handledCount = seen;
 
   out.t_ms = millis();
   if (!readRaw(out)) return false;
+  // A value at the top of the range means the sensor saturated ("clipped"): the real motion
+  // was larger than it can measure (A7).
   for (int i = 0; i < 3; i++) {
     if (out.a[i] >= CLIP_LIMIT || out.a[i] <= -CLIP_LIMIT || out.g[i] >= CLIP_LIMIT ||
         out.g[i] <= -CLIP_LIMIT) {
@@ -101,6 +111,13 @@ bool waitSample(Sample& out, uint32_t timeout_ms) {
   return true;
 }
 
+// Two measurements while the board is still:
+//   - Gyro bias: a still gyroscope should read 0 dps but reads a small constant offset. The
+//     average over n samples is that offset, and gyroDps() subtracts it from every reading.
+//     The first `settle` samples are skipped because the gyro drifts while it warms up.
+//   - Real sample rate: the IMU's own clock runs about 4% fast (54 Hz, not the nominal 52), and
+//     frequencies computed with the wrong fs would be 4% off. Timing n samples with micros()
+//     gives the true rate.
 void calibrate(uint16_t settle, uint16_t n) {
   Sample s;
   for (uint16_t i = 0; i < settle && waitSample(s, 200); i++) {
