@@ -128,5 +128,6 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
   Retuned (rotation >= 250 dps, rhythm band 2.5-8 Hz) and re-run on the board: `seizure` 1 event 10.9 s after onset, `run` 0 events; very vigorous brushing still raises one, accepted as a documented limitation (REQUIREMENTS.md section 4.3).
 - 2026-12-07: `domf` now comes from arduinoFFT on the 3-axis vector spectrum (course FFT guide), `energy`/`p2p` use the Euclidean distance from the mean, `jerk` is reported, and a stalled IMU is detected and recovered at runtime; why and how is in REQUIREMENTS.md sections 4.4 and 4.5.
   Host tests 43/43, `selftest.py` 16/16, all three envs build with 0 warnings.
-  Not yet run on the board: flash `app`, then `tests/run_all.sh` (now includes `check_serial.py fault`) and check `dsp_us` in `#STAT` for the FFT's cost.
-- Still open: check the battery gauge with a LiPo attached.
+  On the board (`run_all.sh --upload`): `contract` 39/39, `dump` 10/10, `fault` 7/7 (stall reported 1.1 s after the IMU supply was cut, recovered after 3.2 s, samples back at 54.0 Hz), BLE 32/32 with alert latency 36-45 ms.
+  A detector hop now takes about 6 ms (`dsp_us` 5.9-6.8 ms, in ~1 ms ticks; 3.9 ms before the FFT), 11.7 ms on the very first hop while arduinoFFT builds its window table, against 18.5 ms between samples: no drops.
+- Battery gauge checked with the LiPo attached: `batt=-1` for the first 30 s by design, then a steady 36 % at VBAT 3.62-3.64 V. The percentage is a linear 3.3-4.2 V estimate.
