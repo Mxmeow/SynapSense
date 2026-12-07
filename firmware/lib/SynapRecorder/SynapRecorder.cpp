@@ -10,6 +10,9 @@ void SynapRecorder::begin(uint16_t fs) {
   dumpIndex_ = -1;
 }
 
+// Ring buffer: always holds the most recent CAPACITY samples (about 19 s), overwriting the
+// oldest. snapshot() copies the last 10 s into a second buffer, so the motion that led to an
+// event is frozen even though the ring keeps filling (A8, A9).
 void SynapRecorder::push(const SynapIMU::Sample& s) {
   ring_[head_] = s;
   head_ = (head_ + 1) % CAPACITY;
@@ -35,6 +38,9 @@ void SynapRecorder::startDump() {
   SynapProto::tag("DUMP", "id=%u n=%u fs=%u", snapId_, snapCount_, fs_);
 }
 
+// Sends a few rows per loop pass instead of the whole dump at once. Printing ~540 rows in one
+// go would block the loop for longer than a sample period and drop IMU samples; this way
+// sampling and detection keep running during a dump.
 void SynapRecorder::serviceDump(uint8_t maxLines) {
   if (dumpIndex_ < 0 || !Serial) return;
   char line[80];
