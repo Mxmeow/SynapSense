@@ -12,7 +12,7 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `firmware/platformio.ini` | Board, framework and environments: `app` (default), `imu_bringup`, `ble_bringup`, `native` (host tests) |
 | `firmware/src/app` | **The detection firmware**: IMU -> 10 s window -> GTC detector -> LED + BLE alert + serial/Teleplot |
 | `firmware/lib/SynapDetect` | GTC detector, pure C++ (also runs on the Mac): features per 1 s hop, staged state machine, every threshold in `DetectorConfig` |
-| `firmware/test/test_detector` | 22 host unit tests of the detector on synthetic motion (`pio test -e native`) |
+| `firmware/test/test_detector` | 24 host unit tests of the detector on synthetic motion (`pio test -e native`) |
 | `firmware/test/test_recorded`, `firmware/test/fixtures` | Replays motion recorded on the wrist (scenario runs) through the detector and checks each scenario's expected outcome |
 | `firmware/lib/SynapBattery` | Raw VBAT reading (shared by `app` and `ble_bringup`) |
 | `firmware/lib/SynapGauge` | Battery percent from VBAT, reporting unknown when no cell is connected (pure C++, host-tested) |
@@ -28,6 +28,7 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `tests/check_ble.py` | BLE contract checks, with this Mac acting as the phone |
 | `tests/sim_device.py`, `tests/selftest.py` | Simulated device on a pty and a self-test proving the serial checker catches each fault |
 | `tests/synap_contract.py` | Every limit and format the checkers use (keep in sync with `REQUIREMENTS.md`) |
+| `tests/analyze_recordings.py` | Reproduces REQUIREMENTS.md 4.4-4.5: how to combine x, y, z, and the teammate branch's detector replayed on the recordings |
 | `tests/make_fixtures.py` | Turns scenario logs into `firmware/test/fixtures` for `test_recorded` |
 | `tests/logs/` | One log per checker run; attach to the report |
 | `phone/` | **iPhone app** (SwiftUI): auto-connects to the board, lock-screen notifications for every alert with Cancel/Acknowledge buttons, status card, alert history. See "Phone app" below |
@@ -45,6 +46,7 @@ How detection works is summarised in REQUIREMENTS.md section 4.1; the thresholds
 | `framework-arduinoadafruitnrf52` (Seeed) | 1.10101.0 | Arduino core and Bluefruit |
 | `toolchain-gccarmnoneeabi`, `tool-adafruit-nrfutil` | | compiler, DFU upload over USB |
 | Seeed Arduino LSM6DS3 | 2.0.8 | IMU register access |
+| arduinoFFT (kosme) | 2.0.4 (`^2.0.0`) | dominant frequency (`lib_deps`, fetched on first build) |
 | Teleplot VS Code extension | 2.0.1 | live plots |
 | `tests/.venv` with pyserial 3.5, bleak 3.1.0 | Python 3.14 | checkers |
 
@@ -100,6 +102,7 @@ py selftest.py                            # ~80 s, no board: proves the serial c
 py check_serial.py ports                  # find the XIAO
 py check_serial.py contract --stage imu   # imu_bringup, board flat and still
 py check_serial.py dump                   # snapshot and dump
+py check_serial.py fault                  # cuts the IMU supply for ~3 s: stall detection and recovery
 py check_serial.py contract               # app firmware (also checks features and state)
 py check_serial.py scenario --list        # detection scenarios
 py check_serial.py scenario seizure       # prompts you through the motion
@@ -116,11 +119,14 @@ The XIAO takes one central at a time, so disconnect the phone before running `ch
 - BLE numbers: alert latency 33-44 ms, STATUS every 10.0 s, re-advertising 0.1-0.2 s after disconnect.
 - BLE setup in this room loses about 1 in 30 connections to a supervision timeout (reason 0x08, radio environment; the LF crystal config is correct). `check_ble.py` retries once and reports it as a SHOULD warning.
 - Fixed on hardware: gyro bias was averaged before the gyro settled (4.1 dps residual, now 0.1); `fs` now reports the measured IMU rate (54.03 Hz); CONTROL is readable so its `Control` label is visible.
-- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 41/41 (22 detector, 8 battery gauge, 11 recorded-motion replays), and planted bugs in the detector (the confirmation count, the one-event-per-episode rule, the rotation and the rhythm thresholds) are each caught by a test.
+- Detection firmware (`app`) written and building with 0 warnings; `pio test -e native` passes 43/43 (24 detector, 8 battery gauge, 11 recorded-motion replays), and planted bugs in the detector (the confirmation count, the one-event-per-episode rule, the rotation and the rhythm thresholds) are each caught by a test.
 - `app` on the board (step 8): `contract` 38/38 with 0 warnings; `dump` 10/10; `check_ble.py --serial auto` 32/32 with alert latency 32-45 ms. Each detector hop takes 3.9 ms (`dsp_us`) against 18.5 ms between samples, no drops, and the 4 KB loop stack keeps 2.3 KB free (`stack_free`).
 - Axis signs confirmed (A6): az reads +1.02 g with the board flat chip side up and -0.95 g chip side down.
 - The first `app` upload left the bootloader wedged; a USB replug fixed it (see Upload troubleshooting).
 - Phone checklist and LED patterns checked by eye on an iPhone (nRF Connect): `TST`, `PRE` -> `EVT` -> `CLR`, `ACK`, user `CANCEL`.
 - All 10 motion scenarios run worn on the wrist: every MUST passed with the original thresholds, while `run` and `brush` raised false alarms.
   Retuned (rotation >= 250 dps, rhythm band 2.5-8 Hz) and re-run on the board: `seizure` 1 event 10.9 s after onset, `run` 0 events; very vigorous brushing still raises one, accepted as a documented limitation (REQUIREMENTS.md section 4.3).
+- 2026-12-07: `domf` now comes from arduinoFFT on the 3-axis vector spectrum (course FFT guide), `energy`/`p2p` use the Euclidean distance from the mean, `jerk` is reported, and a stalled IMU is detected and recovered at runtime; why and how is in REQUIREMENTS.md sections 4.4 and 4.5.
+  Host tests 43/43, `selftest.py` 16/16, all three envs build with 0 warnings.
+  Not yet run on the board: flash `app`, then `tests/run_all.sh` (now includes `check_serial.py fault`) and check `dsp_us` in `#STAT` for the FFT's cost.
 - Still open: check the battery gauge with a LiPo attached.

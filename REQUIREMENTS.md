@@ -68,10 +68,10 @@ Only one task (the Arduino loop) may print, so lines never interleave mid-line.
 | S1 | MUST | USB CDC at 115200 baud (the PlatformIO `monitor_speed`). Every `>` line matches `>name:<int ms>:<number>`. | contract |
 | S2 | MUST | `#INFO fw= fs= win= hop= arange= grange=` is printed at boot and within 1 s of receiving `i`. `fs` is the sample rate in Hz (25-104); `win` and `hop` are in samples. | contract, dump |
 | S3 | MUST | Raw telemetry for **every** sample: `ax ay az` (g, 3 decimals), `gx gy gz` (dps, 1 decimal, bias removed), `amag` = \|a\| (g), `gmag` = \|w\| (dps). Timestamps are device `millis()`. | contract, teleplot |
-| S4 | MUST | Feature telemetry once per hop: `energy p2p domf rhythm score state` (see D1). The app also sends `arms` and `grms` (the per-hop intensity and rotation the detector gates on). | contract `--stage full` |
+| S4 | MUST | Feature telemetry once per hop: `energy p2p domf rhythm score state` (see D1). The app also sends `arms` and `grms` (the per-hop intensity and rotation the detector gates on) and `jerk`. | contract `--stage full` |
 | S5 | MUST | `#STAT up= state= ble= sub= drop= clip= batt= led=` every 5000 +/- 300 ms. `batt` is percent, or `-1` when no cell is detected (on USB power without a LiPo the charger makes VBAT swing between about 3.7 and 4.1 V, which `SynapGauge` recognizes). `led` counts LED pattern steps since boot (L6). | contract |
-| S6 | MUST | Event tags, each with `t=`: `#PRE` (pre-alert started), `#EVT id= conf= dur=` (confirmed event, conf 0-100, dur in s), `#CLR id=` (event over), `#CAN` (pre-alert cancelled), `#TEST id=`, `#ACK`, `#FAULT code=`. Also `#RES id=` (jerking resumed during cooldown: same event, no new `#EVT`) and `#ARM` (cooldown over). | scn:\*, dump |
-| S7 | MUST | Serial commands (one character, newline optional): `i` info, `t` test alert (full alert path incl. BLE and snapshot), `d` dump snapshot, `a` acknowledge, `c` cancel pre-alert, `r` toggle raw telemetry. Unknown characters print `#CMD unknown=<c>`. | dump |
+| S6 | MUST | Event tags, each with `t=`: `#PRE` (pre-alert started), `#EVT id= conf= dur=` (confirmed event, conf 0-100, dur in s), `#CLR id=` (event over), `#CAN` (pre-alert cancelled), `#TEST id=`, `#ACK`, `#FAULT code=` (`IMU` at boot, `IMU_STALL` at runtime), `#IMU recovered retries=`. Also `#RES id=` (jerking resumed during cooldown: same event, no new `#EVT`) and `#ARM` (cooldown over). | scn:\*, dump |
+| S7 | MUST | Serial commands (one character, newline optional): `i` info, `t` test alert (full alert path incl. BLE and snapshot), `d` dump snapshot, `a` acknowledge, `c` cancel pre-alert, `r` toggle raw telemetry, `f` cut the IMU supply to test the fault path (USB only, never over BLE). Unknown characters print `#CMD unknown=<c>`. | dump, fault |
 | S8 | MUST | Dump format: `#DUMP id= n= fs=`, then `n` rows `ax,ay,az,gx,gy,gz` in g and dps, then `#END id=`. | dump |
 
 `state` codes: 0 MONITOR, 1 CANDIDATE (pre-alert), 2 ALARM, 3 COOLDOWN, 4 FAULT.
@@ -84,7 +84,7 @@ Close Teleplot before running `check_serial.py`, because only one program can re
 
 | ID | Level | Requirement | Verify |
 | --- | --- | --- | --- |
-| A1 | MUST | At boot, `WHO_AM_I` reads `0x6A`. On failure: `#FAULT code=IMU`, fault LED (L5), no crash, no detection. | contract, review |
+| A1 | MUST | At boot, `WHO_AM_I` reads `0x6A`. On failure: `#FAULT code=IMU`, fault LED (L5), no crash, no detection. At runtime, 1 s without a sample raises `#FAULT code=IMU_STALL`, an `FLT` alert and STATUS state 4; the firmware then power-cycles the IMU every 2 s until it answers (`#IMU recovered`), keeping the boot calibration. | contract, review, fault |
 | A2 | MUST | Sampling is driven by the IMU data-ready interrupt (INT1, P0.11) or a hardware timer, not by a `delay()`-paced loop. | review |
 | A3 | MUST | `fs` in `#INFO` is the rate measured at boot, not the nominal ODR, and the signal processing uses it. The rate measured from device timestamps over 15 s is within 3 % of it. (On our board the LSM6DS3TR-C runs 3.9 % fast: 54.03 Hz at nominal 52 Hz, which would skew `domf` if 52 were assumed.) | contract |
 | A4 | MUST | No gap between consecutive samples longer than 2 sample periods, and the `drop` counter does not increase during a 15 s run. | contract |
@@ -101,7 +101,7 @@ The detector is staged: features per window, then a candidate stage (pre-alert),
 
 | ID | Level | Requirement | Verify |
 | --- | --- | --- | --- |
-| D1 | MUST | Overlapping windows of 2-5 s with a hop of 1 s or less. Every hop the firmware computes and publishes: `energy` (variance of \|a\|, g²), `p2p` (peak-to-peak \|a\|, g), `domf` (dominant frequency of \|a\| in 0.5-12 Hz, Hz), `rhythm` (0-1, how concentrated the spectrum or autocorrelation is at `domf`), `score` (0-100), `state`. | contract `--stage full` |
+| D1 | MUST | Overlapping windows of 2-5 s with a hop of 1 s or less. Every hop the firmware computes and publishes: `energy` (mean squared Euclidean distance \|a - mean(a)\|², g²), `p2p` (twice the largest \|a - mean(a)\|, g), `domf` (dominant frequency of the 3-axis spectrum in 1-12 Hz, Hz), `rhythm` (0-1, autocorrelation peak in the clonic band), `score` (0-100), `state`. The three axes are combined as a vector, never as \|a\| for frequency or rhythm (section 4.4). | contract `--stage full` |
 | D2 | MUST | At rest: `state` stays 0 and no `#PRE` or `#EVT` is raised. | contract `--stage full`, scn:rest |
 | D3 | MUST | Multi-feature confirmation: a confirmed event needs high energy **and** rhythmic motion in a convulsive frequency band **and** persistence. A single feature crossing a threshold never raises `#EVT` on its own. | review, scn:impacts, scn:short_shake |
 | D4 | MUST | Hysteresis: separate trigger and reset thresholds, written as named constants in one place. | review |
@@ -114,25 +114,28 @@ The detector is staged: features per window, then a candidate stage (pre-alert),
 ### 4.1 Implementation (`firmware/lib/SynapDetect`)
 
 One decision per hop of 1 s, over a 256-sample window (4.7 s at 54 Hz).
-A hop is **hot** only if all four hold (D3); the numbers are the `DetectorConfig` defaults (D4), tuned on the worn scenario runs (section 4.3):
+A hop is **hot** only if all three gated features hold (D3); the numbers are the `DetectorConfig` defaults (D4), tuned on the worn scenario runs (section 4.3):
 
 | Feature | Computed over | Hot if |
 | --- | --- | --- |
-| `arms`: RMS of dynamic acceleration (gravity removed) | last hop | >= 0.6 g |
-| `grms`: RMS of angular rate | last hop | >= 250 dps |
-| `rhythm`: peak of the normalised 3-axis autocorrelation | window | >= 0.4 |
-| `domf`: frequency of that peak | window | 2.5-8 Hz |
+| `arms`: RMS of the Euclidean distance \|a - mean(a)\| (gravity removed) | last hop | >= 0.6 g |
+| `grms`: RMS of \|w\|, the angular-rate magnitude | last hop | >= 250 dps |
+| `rhythm`: peak of the normalised 3-axis autocorrelation a(t)·a(t+L), at a lag whose frequency lies in the band | window | >= 0.4, at 2.5-8 Hz |
+| `domf`: dominant frequency of the 3-axis spectrum (arduinoFFT, Hann window, axis power spectra summed, 1-12 Hz search, parabolic interpolation) | window | reported, not gated |
+| `energy`, `p2p`, `jerk` (RMS of \|da/dt\| over the last hop, g/s) | window / last hop | reported, not gated |
 
-The autocorrelation runs on the detrended acceleration vector, not on \|a\|, because the magnitude of a sinusoid oscillates at twice its frequency.
+`domf` and `rhythm` are deliberately separate measurements, matching the project description's "dominant frequency" and "periodicity".
+`domf` reports the true strongest frequency even outside the band (jogging reads about 2.3 Hz), but it does not gate: a seizure with large, slow limb movement can put the strongest spectral peak below the band while its jerks still form a clear rhythm inside it.
+The FFT window is the same 256 samples (a power of 2, as arduinoFFT requires), so the resolution is fs/N = 0.21 Hz and the Nyquist limit 27 Hz.
 A hop is **cold** when `arms` < 0.25 g (hysteresis against the 0.6 g trigger).
 3 consecutive hot hops raise the pre-alert, 10 hot hops in total confirm the event (about 10 s of jerking, so roughly 10-12 s after onset), 2 cold hops cancel a pre-alert, 5 cold hops clear an alarm, and 30 cold hops end the cooldown.
 `score` is 50 when every gated feature sits exactly at its threshold and 100 at twice the threshold; `conf` in `#EVT` is the mean score of the hot hops.
 
 `pio test -e native` runs the same code on the Mac in two suites.
-`test/test_detector` (22 tests) uses synthetic motion: feature accuracy, a 2 Hz rhythm staying out of band, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion, and vigorous arrhythmic and quasi-rhythmic motion (no event).
+`test/test_detector` (24 tests) uses synthetic motion: feature accuracy, a 2 Hz rhythm staying out of band (and reported at 2 Hz), orientation invariance (the same swing along x, y, z and diagonally gives the same features), Euclidean units for `energy`, `p2p` and `jerk`, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion, and vigorous arrhythmic and quasi-rhythmic motion (no event).
 Its seizure-like signals are scaled to the rotation measured on the wrist (600 dps peak).
 `test/test_recorded` (11 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing, which is printed as the known limitation below.
-Planted bugs in the confirmation count, the one-event-per-episode rule, the rotation threshold and the rhythm threshold are each caught by a test.
+Planted bugs in the confirmation count, the one-event-per-episode rule, the rotation threshold, the rhythm threshold, a single-axis FFT and an FFT of \|a - mean(a)\| are each caught by a test (the last one by eight, including both recorded seizures).
 
 ### 4.2 Scenario table
 
@@ -187,6 +190,59 @@ That motion sits inside the seizure feature region.
 Excluding it would need rotation >= 300 dps and rhythm >= 0.5, which passes all recordings but leaves the `tonic_clonic` run (typical rhythm 0.55) with almost no margin.
 We kept 250 dps and 0.4 and accept vigorous brushing as a known false alarm: the 3 s pre-alert gives the wearer about 7 s to send `CANCEL` before the event is confirmed.
 Limitations to state in the PDF: very vigorous tooth-brushing can raise a false alarm (mitigated by cancelling the pre-alert); the thresholds come from one person simulating seizures, so a gentler real convulsion could fall below 250 dps; the tonic phase is not detected, only the clonic jerking; and clonic jerking slower than 2.5 Hz from the outset would not be counted (once an event is confirmed, slowing jerks do not clear it, because clearing needs the arm to go still).
+
+### 4.4 Combining x, y and z: Euclidean geometry, applied in the right place (2026-12-07)
+
+Question from the team: use the Euclidean distance of x, y, z rather than each axis separately.
+The direction is right: the wrist turns, so any single axis can miss the motion, while Euclidean quantities do not depend on orientation.
+Where the Euclidean step is applied matters, though.
+A 4 Hz, 1 g swing on top of gravity, analysed four ways (dominant frequency of a Hann-windowed 256-point FFT; `tests/analyze_recordings.py` reproduces every table in this section and the next):
+
+| Swing direction | One axis (x) | \|a\| raw magnitude | \|a - mean(a)\| distance | Vector: axis spectra summed |
+| --- | --- | --- | --- | --- |
+| along gravity | noise (8.63 Hz) | 4.01 Hz | **8.01 Hz** | 4.01 Hz |
+| perpendicular to gravity | 4.01 Hz | **8.01 Hz** | **8.01 Hz** | 4.01 Hz |
+| 45 degrees | 4.00 Hz | 4.00 Hz | **8.01 Hz** | 4.00 Hz |
+| along y | noise (2.35 Hz) | **8.01 Hz** | **8.01 Hz** | 4.00 Hz |
+
+Taking a length first rectifies the motion: a back-and-forth swing becomes two pulses per cycle, so the frequency doubles.
+\|a\| also mostly sees only the part of the motion along gravity.
+On the wrist recordings (median over the seconds that pass the intensity gates):
+
+| Recording | Vector spectrum | One axis (x) | \|a\| | \|a - mean(a)\| |
+| --- | --- | --- | --- | --- |
+| `seizure` | 6.72 Hz | 6.51 Hz | 6.07 Hz | **1.28 Hz** |
+| `seizure_2` | 5.07 Hz | 5.00 Hz | 4.43 Hz | **8.47 Hz** |
+| `tonic_clonic` | 5.76 Hz | 5.86 Hz | 5.68 Hz | **1.68 Hz** |
+| `run`, `run_2` | 2.31, 2.16 Hz | 2.33, 2.27 Hz | 2.32, 2.27 Hz | 3.38, 3.31 Hz |
+| `brush`, `brush_vigorous` | 3.59, 3.94 Hz | 3.60, 3.96 Hz | 3.39, 4.11 Hz | 7.36, 7.48 Hz |
+
+The wrist happened to keep enough motion on x in these runs for one axis to work; the synthetic table shows why that cannot be relied on.
+\|a\| is biased low on the seizures, and \|a - mean(a)\| is meaningless for every recording.
+
+So the firmware uses Euclidean lengths for intensity (`arms`, `grms`, `energy`, `p2p`, `jerk`) and the Euclidean norm in the frequency domain for frequency (the summed axis power spectra are the squared norm of the 3-D spectrum), with the autocorrelation as its time-domain twin for rhythm.
+Replacing the vector spectrum with an FFT of \|a - mean(a)\| breaks detection of both recorded seizures (planted-bug test above).
+
+Features that might separate vigorous brushing from seizures were checked on the same data.
+Jerk and the share of power above 8 Hz were higher for the simulated seizures, but mostly because they were faster (5-7 Hz against brushing's 3.5-4 Hz): a speed-independent sharpness (jerk divided by what a smooth swing at the same frequency gives) overlapped (seizures 1.04-1.49, brushing 0.97-1.27).
+A seizure at 3-4 Hz would look like brushing on both, so neither is used as a gate; `jerk` is reported for the plots.
+
+### 4.5 The `periodicity-detection` branch, compared on the same recordings
+
+The teammate branch (Lucas's prototype extended on 2026-12-05) also uses Euclidean RMS and a 3-axis autocorrelation, with a 5-sample moving average, a 5 s history, thresholds of 0.5 g and 60 dps, and an event after 2 s when the accelerometer, the gyroscope or their combined score is intense and rhythmic.
+Replaying a faithful Python port of it on the eleven wrist recordings:
+
+| Recording | Expected | `periodicity-detection` | `detection-firmware` |
+| --- | --- | --- | --- |
+| `seizure`, `seizure_2`, `tonic_clonic` | 1 event each | 1 each, 13.6-16.3 s after the scenario starts | 1 each, 22.0-29.9 s after the scenario starts (about 12 s after jerking began) |
+| `short_shake` | 0 | 1 | 0 |
+| `desk` | 0 | 2 | 0 |
+| `walk`, `run`, `run_2`, `brush` | 0 | 1 each | 0 |
+| `brush_vigorous` | 0 | 1 | 1 (known limitation) |
+| `impacts` | 0 | 0 | 0 |
+
+It confirms faster, but the 60 dps rotation threshold and the either-sensor trigger raise 9 false alarms in 7 of the 8 non-seizure recordings, including desk work.
+Its IMU fault handling (retry, fault LED, fault message to the phone) was the part worth taking: the firmware now detects a stalled IMU at runtime and recovers it (A1).
 
 ## 5. Local alert LED (L)
 
@@ -301,7 +357,7 @@ Attach the matching `tests/logs/` files.
 | 5 | Teleplot visual check (A6, S3) | Teleplot panel, tilt the board on each axis | |
 | 6 | Flash BLE bring-up, check the link | `pio run -e ble_bringup -t upload`, then `check_ble.py --serial auto` | |
 | 7 | Phone checklist steps 1-8 | nRF Connect | |
-| 8 | Flash the detection firmware, full contract | `pio run -e app -t upload`, then `check_serial.py contract` and `check_serial.py dump` | |
+| 8 | Flash the detection firmware, full contract | `pio run -e app -t upload`, then `check_serial.py contract`, `check_serial.py dump` and `check_serial.py fault` | |
 | 9 | All MUST scenarios | `check_serial.py scenario <name>` for each | |
 | 10 | SHOULD scenarios | as above | |
 | 11 | BLE against the final firmware, with live alert | `check_ble.py --serial auto --live 120` | |
