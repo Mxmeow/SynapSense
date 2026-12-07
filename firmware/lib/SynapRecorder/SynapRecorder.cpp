@@ -1,0 +1,58 @@
+#include "SynapRecorder.h"
+
+#include <SynapProto.h>
+
+void SynapRecorder::begin(uint16_t fs) {
+  fs_ = min(fs, MAX_FS);
+  head_ = 0;
+  count_ = 0;
+  haveSnap_ = false;
+  dumpIndex_ = -1;
+}
+
+void SynapRecorder::push(const SynapIMU::Sample& s) {
+  ring_[head_] = s;
+  head_ = (head_ + 1) % CAPACITY;
+  if (count_ < CAPACITY) count_++;
+}
+
+uint16_t SynapRecorder::latest(SynapIMU::Sample* out, uint16_t n) const {
+  if (n > count_) n = count_;
+  uint16_t start = (head_ + CAPACITY - n) % CAPACITY;
+  for (uint16_t i = 0; i < n; i++) out[i] = ring_[(start + i) % CAPACITY];
+  return n;
+}
+
+void SynapRecorder::snapshot(uint16_t id) {
+  snapCount_ = latest(snap_, windowSamples());
+  snapId_ = id;
+  haveSnap_ = true;
+}
+
+void SynapRecorder::startDump() {
+  if (!haveSnap_) snapshot(0);
+  dumpIndex_ = 0;
+  SynapProto::tag("DUMP", "id=%u n=%u fs=%u", snapId_, snapCount_, fs_);
+}
+
+void SynapRecorder::serviceDump(uint8_t maxLines) {
+  if (dumpIndex_ < 0 || !Serial) return;
+  char line[80];
+  for (uint8_t k = 0; k < maxLines && dumpIndex_ < snapCount_; k++, dumpIndex_++) {
+    const SynapIMU::Sample& s = snap_[dumpIndex_];
+    size_t n = 0;
+    for (int i = 0; i < 3; i++) {
+      n += SynapProto::fmtFixed(line + n, sizeof(line) - n, SynapIMU::accelG(s.a[i]), 3);
+      line[n++] = ',';
+    }
+    for (int i = 0; i < 3; i++) {
+      n += SynapProto::fmtFixed(line + n, sizeof(line) - n, SynapIMU::gyroDps(s.g[i], i), 1);
+      line[n++] = i < 2 ? ',' : '\n';
+    }
+    Serial.write(line, n);
+  }
+  if (dumpIndex_ >= snapCount_) {
+    SynapProto::tag("END", "id=%u", snapId_);
+    dumpIndex_ = -1;
+  }
+}

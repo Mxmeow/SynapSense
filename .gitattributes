@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# CAD files: keep byte-exact (no line-ending conversion)
+*.step -text
+*.STEP -text
+*.stp -text
