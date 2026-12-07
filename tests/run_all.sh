@@ -33,6 +33,7 @@ if "$PY" tests/check_serial.py ports | grep -q "XIAO"; then
   fi
   step "Serial contract (board flat and still, 20 s)" "$PY" tests/check_serial.py contract --seconds 20
   step "Data window and dump" "$PY" tests/check_serial.py dump
+  step "IMU fault and recovery (cuts IMU power ~3 s)" "$PY" tests/check_serial.py fault
   step "Bluetooth contract (this Mac as the phone, ~75 s)" "$PY" tests/check_ble.py --serial auto
 else
   results+=("SKIP  Board checks (no XIAO found on USB)")

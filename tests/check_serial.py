@@ -327,6 +327,47 @@ def check_dump(sess: Session) -> C.Report:
     return rep
 
 
+def check_fault(sess: Session) -> C.Report:
+    """A1 at runtime: cut the IMU supply ('f') and require detection, recovery and resumed data."""
+    rep = C.Report("IMU fault: stall detection and recovery")
+    mark = sess.mark()
+    sess.send("i")
+    info = sess.wait_tag("INFO", 3, mark)
+    fs = float(info.kv.get("fs", 0)) if info else 0
+    rep.check("S7", "'i' answers #INFO within 3 s", info is not None)
+    if not fs:
+        return rep
+
+    mark = sess.mark()
+    t0 = time.monotonic()
+    sess.send("f")
+    cmd = sess.wait_tag("CMD", 2, mark, pred=lambda t: t.kv.get("cmd") == "IMUOFF")
+    rep.check("S7", "'f' answers #CMD cmd=IMUOFF", cmd is not None)
+    fault = sess.wait_tag("FAULT", 4, mark)
+    rep.check("A1", "stall reported as #FAULT within 3 s", fault is not None and fault.host_t - t0 <= 3.0,
+              f"{fault.raw} after {fault.host_t - t0:.1f} s" if fault else "no #FAULT: detection stopped silently")
+    recovered = sess.wait_tag("IMU", 10, mark, pred=lambda t: "recovered" in t.raw)
+    rep.check("A1", "IMU recovered (#IMU recovered) within 8 s", recovered is not None and recovered.host_t - t0 <= 8.0,
+              f"after {recovered.host_t - t0:.1f} s" if recovered else "still down")
+    if fault and recovered:
+        gap = [it for it in sess.since(mark) if isinstance(it, C.Tele) and it.name == "ax" and fault.host_t < it.host_t < recovered.host_t - 0.05]
+        rep.check("A1", "no samples while the IMU is off", not gap, f"{len(gap)} samples", level="SHOULD")
+    if not recovered:
+        return rep
+
+    after = sess.mark()
+    time.sleep(3)
+    ax = series(sess.since(after), "ax")
+    span = (ax[-1].t_ms - ax[0].t_ms) / 1000 if len(ax) > 1 else 0
+    rate = (len(ax) - 1) / span if span else 0
+    rep.check("A1", "samples resume at the declared rate", span > 2 and abs(rate - fs) / fs < 0.05,
+              f"{rate:.1f} Hz over {span:.1f} s (fs {fs:g})")
+    stat = sess.wait_tag("STAT", 6, after)
+    rep.check("A1", "#STAT state leaves FAULT (4) after recovery", stat is not None and stat.kv.get("state") != "4",
+              stat.raw if stat else "no #STAT")
+    return rep
+
+
 # ---------------------------------------------------------------- scenarios
 
 # (instruction, seconds, motion) - motion marks the step whose onset/offset is measured.
@@ -453,6 +494,7 @@ def main() -> int:
                    help="imu: raw acquisition only (imu_bringup); full: also features and detection state")
     c.add_argument("--seconds", type=float, default=15)
     sub.add_parser("dump")
+    sub.add_parser("fault", help="cut the IMU supply and check stall detection and recovery (A1)")
     s = sub.add_parser("scenario")
     s.add_argument("name", nargs="?", choices=list(SCENARIOS))
     s.add_argument("--list", action="store_true")
@@ -477,6 +519,8 @@ def main() -> int:
             rep = check_contract(sess, args.seconds, args.stage)
         elif args.cmd == "dump":
             rep = check_dump(sess)
+        elif args.cmd == "fault":
+            rep = check_fault(sess)
         else:
             rep = run_scenario(sess, args.name, prompt=not args.no_prompt)
     finally:

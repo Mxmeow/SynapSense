@@ -11,6 +11,8 @@ Motion follows --motion, timed from the first 'i' command (check_serial.py sends
   --fault drop     #STAT drop counter keeps rising              -> A4 must fail
   --fault double   raise two #EVT for one episode               -> D must fail
   --fault ledstuck #STAT led counter never moves (frozen LED timer) -> L6 must fail
+  --fault norecover after 'f' the IMU never comes back            -> A1 must fail
+  --fault nofault   after 'f' samples stop but no #FAULT is raised -> A1 must fail
 """
 
 from __future__ import annotations
@@ -51,6 +53,9 @@ class Sim:
         self.dump_id = 0
         self.ring: list[str] = []
         self.clock_ms = 0  # device clock, advanced per sample like millis() at data-ready
+        self.imu_off_ms: int | None = None  # 'f': IMU supply cut at this device time
+        self.imu_fault = False
+        self.retries = 0
 
     def ms(self) -> int:
         return self.clock_ms
@@ -140,6 +145,9 @@ class Sim:
                 self.dump_id, self.dump = 0, list(self.ring)
             rows = "".join(r + "\n" for r in self.dump)
             return self.tag("DUMP", f"id={self.dump_id} n={len(self.dump)} fs={self.fs}") + rows + self.tag("END", f"id={self.dump_id}")
+        if c == "f":
+            self.imu_off_ms = self.clock_ms
+            return self.tag("CMD", "cmd=IMUOFF src=usb")
         if c == "c" and self.state == 1:
             self.state = 0
             self.hot_hops = -1000  # stay quiet for the rest of this episode
@@ -151,7 +159,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", choices=["imu", "full"], default="full")
     ap.add_argument("--motion", choices=list(SCRIPTS), default="rest")
-    ap.add_argument("--fault", choices=["none", "rate", "gap", "nochan", "noinfo", "drop", "double", "ledstuck"], default="none")
+    ap.add_argument("--fault", choices=["none", "rate", "gap", "nochan", "noinfo", "drop", "double", "ledstuck",
+                                        "norecover", "nofault"], default="none")
     ap.add_argument("--seconds", type=float, default=600)
     args = ap.parse_args()
 
@@ -180,7 +189,18 @@ def main() -> None:
             # produce fake gaps and bursts that the checker (correctly) flags as A4 failures.
             t_ms = sim.clock_ms = round(sim.n * 1000 / rate)
             sim.n += 1
-            if not (args.fault == "gap" and sim.n % (3 * rate) < 10):
+            imu_off = sim.imu_off_ms is not None
+            if imu_off:
+                # Firmware A1: stall noticed after 1 s, power-cycle retry 2 s later.
+                off_for = t_ms - sim.imu_off_ms
+                if off_for >= 1000 and not sim.imu_fault and args.fault != "nofault":
+                    sim.imu_fault = True
+                    out += sim.tag("FAULT", "code=IMU_STALL who=0x6A")
+                if off_for >= 3050 and args.fault != "norecover":
+                    sim.retries += 1
+                    sim.imu_off_ms, sim.imu_fault, imu_off = None, False, False
+                    out += sim.tag("IMU", f"recovered retries={sim.retries}") + sim.info()
+            if not imu_off and not (args.fault == "gap" and sim.n % (3 * rate) < 10):
                 out += sim.sample(t_ms)
                 if args.stage == "full" and sim.n % sim.hop == 0 and len(sim.amag_hist) >= sim.win:
                     out += sim.features(t_ms)
@@ -190,7 +210,7 @@ def main() -> None:
                     sim.drop += 3
                 if args.fault != "ledstuck":
                     sim.led += 2  # Monitor heartbeat: two steps per 5 s
-                out += sim.tag("STAT", f"up={t_ms // 1000} state={sim.state} ble=0 sub=0 drop={sim.drop} clip=0 batt=-1 led={sim.led}")
+                out += sim.tag("STAT", f"up={t_ms // 1000} state={4 if sim.imu_fault else sim.state} ble=0 sub=0 drop={sim.drop} clip=0 batt=-1 led={sim.led}")
         pending += out.encode()
         if pending:
             try:

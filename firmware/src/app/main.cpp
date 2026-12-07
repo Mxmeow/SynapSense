@@ -27,12 +27,18 @@ constexpr uint32_t BATT_SAMPLE_PERIOD_MS = 1000;   // SynapGauge samples at 1 Hz
 constexpr uint32_t ALARM_HOLD_AFTER_CLEAR_MS = 60000;  // L4
 constexpr uint32_t TEST_FLASH_MS = 1000;
 constexpr uint8_t STATE_FAULT = 4;
+constexpr uint32_t IMU_STALL_MS = 1000;  // A1: no sample for this long while running = IMU fault
+constexpr uint32_t IMU_RETRY_MS = 2000;  // A1: power-cycle and re-initialise a faulted IMU this often
 
 synap::Detector detector;
 synap::BatteryGauge gauge;
 SynapRecorder recorder;
 
 bool imuOk = false;
+bool imuCalibrated = false;
+uint32_t lastSampleMs = 0;
+uint32_t lastImuRetry = 0;
+uint16_t imuRetries = 0;
 bool rawStream = true;
 bool wasConnected = false;
 uint16_t eventId = 0;  // last confirmed event; a pre-alert refers to eventId + 1
@@ -122,6 +128,12 @@ void handleSerialChar(int c) {
     case 'a': handleCommand("ACK", "usb"); break;
     case 'c': handleCommand("CANCEL", "usb"); break;
     case 'r': handleCommand("RAW", "usb"); break;
+    case 'f':
+      // Test hook for the IMU fault path (A1, L5): cut the IMU supply; the stall is detected and
+      // the IMU re-initialised automatically. USB only: an open BLE link should not disable sensing.
+      SynapProto::tag("CMD", "cmd=IMUOFF src=usb");
+      SynapIMU::powerOff();
+      break;
     default: SynapProto::tag("CMD", "unknown=%c", (char)c); break;
   }
 }
@@ -241,6 +253,41 @@ void periodic() {
 
 }  // namespace
 
+// Brings the IMU up. Calibration (2.5 s, wrist still) runs only the first time: after a
+// mid-wear recovery the wrist may be moving, so the boot gyro bias and measured fs are kept.
+bool startImu() {
+  if (!SynapIMU::begin(ODR)) return false;
+  if (!imuCalibrated) {
+    SynapIMU::calibrate(ODR / 2, 2 * ODR);  // 0.5 s settle + 2 s still: gyro bias and real fs
+    recorder.begin((uint16_t)lroundf(SynapIMU::measuredHz()));
+    imuCalibrated = true;
+  }
+  detector.begin(SynapIMU::measuredHz());
+  lastSampleMs = millis();
+  return true;
+}
+
+// A1: at boot or mid-run. Detection stops, the LED shows the fault (L5), the phone gets FLT and
+// STATUS reports state 4 until the IMU comes back.
+void reportImuFault(const char* code) {
+  imuOk = false;
+  lastImuRetry = millis();
+  SynapProto::tag("FAULT", "code=%s who=0x%02X", code, SynapIMU::whoAmI());
+  SynapBLE::sendAlert("FLT", 0, 0, upSeconds());
+}
+
+void retryImu() {
+  lastImuRetry = millis();
+  imuRetries++;
+  SynapIMU::powerOff();
+  delay(50);
+  if (startImu()) {
+    imuOk = true;
+    SynapProto::tag("IMU", "recovered retries=%u", imuRetries);
+    printInfo();
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_PDM_PWR, OUTPUT);
@@ -254,16 +301,8 @@ void setup() {
   // BLE first, so the phone can still connect and see the fault if the IMU fails.
   SynapBLE::begin();
 
-  imuOk = SynapIMU::begin(ODR);
-  if (imuOk) {
-    SynapIMU::calibrate(ODR / 2, 2 * ODR);  // 0.5 s settle + 2 s still: gyro bias and real fs
-    float fs = SynapIMU::measuredHz();
-    recorder.begin((uint16_t)lroundf(fs));
-    detector.begin(fs);
-  } else {
-    SynapProto::tag("FAULT", "code=IMU who=0x%02X", SynapIMU::whoAmI());
-    SynapBLE::sendAlert("FLT", 0, 0, upSeconds());
-  }
+  imuOk = startImu();
+  if (!imuOk) reportImuFault("IMU");
   printInfo();
   updateLed();
 }
@@ -288,8 +327,15 @@ void loop() {
   if (imuOk) {
     SynapIMU::Sample s;
     // Sleeps until the IMU data-ready interrupt (E1); the timeout keeps commands responsive.
-    if (SynapIMU::waitSample(s, 20)) onSample(s);
+    if (SynapIMU::waitSample(s, 20)) {
+      lastSampleMs = millis();
+      onSample(s);
+    } else if (millis() - lastSampleMs > IMU_STALL_MS) {
+      reportImuFault("IMU_STALL");
+    }
     recorder.serviceDump(4);
+  } else if (millis() - lastImuRetry >= IMU_RETRY_MS) {
+    retryImu();
   } else {
     delay(20);
   }

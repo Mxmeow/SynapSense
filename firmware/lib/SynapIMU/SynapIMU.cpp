@@ -76,6 +76,11 @@ bool begin(uint16_t odr_hz) {
   return true;
 }
 
+void powerOff() {
+  pinMode(PIN_LSM6DS3TR_C_POWER, OUTPUT);
+  digitalWrite(PIN_LSM6DS3TR_C_POWER, LOW);
+}
+
 bool waitSample(Sample& out, uint32_t timeout_ms) {
   if (drdySem == nullptr) return false;
   if (xSemaphoreTake(drdySem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;

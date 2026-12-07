@@ -27,6 +27,9 @@ struct Sample {
 // Powers the IMU, checks WHO_AM_I, configures ranges, ODR and the data-ready interrupt.
 // odr_hz must be one of 13, 26, 52, 104, 208. Returns false on any failure (A1).
 bool begin(uint16_t odr_hz);
+// Cuts the IMU supply (pin 15 = P1.08). begin() powers it again, so powerOff(), a short wait
+// and begin() reset a stuck IMU in hardware.
+void powerOff();
 
 // Blocks until the next sample or timeout. Returns false on timeout or bus error.
 bool waitSample(Sample& out, uint32_t timeout_ms);
