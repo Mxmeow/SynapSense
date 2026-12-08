@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import io
 import sys
 import time
+from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
@@ -122,7 +125,7 @@ async def run(args) -> C.Report:
     serial_lines: list[str] = []
     ser_task = None
     if args.serial:
-        ser_task = asyncio.create_task(watch_serial(args.serial, serial_lines))
+        ser_task = asyncio.create_task(watch_serial(args.serial, serial_lines, args.raw))
 
     t0 = time.monotonic()
     dev, adv = await find(args.name, args.scan_timeout)
@@ -259,7 +262,7 @@ async def run(args) -> C.Report:
               f"{len(conn.retries)} retried: {conn.retries[0]}" if conn.retries else "", level="SHOULD")
 
     if args.live:
-        await live(args, rep)
+        await live(args, rep, args.raw if args.serial else None)
 
     if ser_task:
         await asyncio.sleep(1)
@@ -272,7 +275,23 @@ async def run(args) -> C.Report:
     return rep
 
 
-async def live(args, rep: C.Report) -> None:
+def latest_features(raw: list[tuple[float, str]], since: float) -> dict[str, float]:
+    """Most recent per-hop detector values (>name:t:value lines) received after `since`."""
+    out: dict[str, float] = {}
+    for host_t, line in reversed(raw):
+        if host_t < since:
+            break
+        if line.startswith(">") and line.count(":") == 2:
+            name, _, value = line[1:].split(":")
+            if name in ("state", "arms", "grms", "rhythm", "domf") and name not in out:
+                try:
+                    out[name] = float(value)
+                except ValueError:
+                    pass
+    return out
+
+
+async def live(args, rep: C.Report, raw: list[tuple[float, str]] | None) -> None:
     cl = await Connector(args.name).connect(15)
     if cl is None:
         rep.check("B12", "connected for the live test", False)
@@ -280,17 +299,37 @@ async def live(args, rep: C.Report) -> None:
     async with cl:
         inbox = Inbox()
         await cl.start_notify(C.ALERT_UUID, inbox.handler)
-        print(f"\nLIVE: simulate a convulsion now (vigorous rhythmic shaking). Waiting up to {args.live} s for EVT...",
+        if raw is not None:
+            # Like a scenario run, the live test must start in MONITOR: an earlier event's cooldown
+            # would turn the jerking into a resumed event instead of a new EVT.
+            await asyncio.sleep(2)
+            f = latest_features(raw, time.monotonic() - 2)
+            if f.get("state", 0) != 0:
+                print("\nThe board is still in an earlier event's alarm or cooldown: hold STILL until it re-arms...", flush=True)
+                t_wait = time.monotonic()
+                while time.monotonic() - t_wait < 90 and latest_features(raw, time.monotonic() - 1.5).get("state", 0) != 0:
+                    await asyncio.sleep(1)
+        print("\a\n" + "=" * 64 + f"\n  LIVE: SHAKE NOW - fast, hard, 4-6 jerks/s - until EVT (up to {args.live:.0f} s)\n" + "=" * 64,
               flush=True)
         t = time.monotonic()
-        got = await inbox.wait_for(lambda s: s.startswith("EVT,"), args.live)
+        got = None
+        while got is None and time.monotonic() - t < args.live:
+            got = await inbox.wait_for(lambda s: s.startswith("EVT,"), 1.0)
+            if got is None and raw is not None:
+                # One line a second: what the board sees, against each threshold the detector needs.
+                f = latest_features(raw, time.monotonic() - 1.5)
+                if f:
+                    state = C.STATES.get(int(f.get("state", 0)), "?")
+                    print(f"  {time.monotonic() - t:5.0f} s  {state:9}  strength {f.get('arms', 0):4.2f} g (>=0.6)  "
+                          f"rotation {f.get('grms', 0):5.0f} dps (>=250)  rhythm {f.get('rhythm', 0):.2f} (>=0.4)  "
+                          f"at {f.get('domf', 0):4.1f} Hz", flush=True)
         for _, s in inbox.items:
             print(f"  alert: {s}")
         rep.check("B12", "real detection delivered an EVT alert over BLE", got is not None,
                   f"{got[1]} after {got[0] - t:.1f} s" if got else "none")
 
 
-async def watch_serial(port: str, out: list[str]) -> None:
+async def watch_serial(port: str, out: list[str], raw: list[tuple[float, str]]) -> None:
     import serial
     from check_serial import auto_port
 
@@ -300,7 +339,12 @@ async def watch_serial(port: str, out: list[str]) -> None:
         while True:
             buf += ser.read(4096)
             *lines, buf = buf.split(b"\n")
-            out.extend(l.decode("ascii", errors="replace").strip() for l in lines if l.startswith(b"#"))
+            now = time.monotonic()
+            for l in lines:
+                text = l.decode("ascii", errors="replace").strip()
+                raw.append((now, text))  # everything, for the log and the live feedback
+                if text.startswith("#"):
+                    out.append(text)
             await asyncio.sleep(0.05)
     finally:
         ser.close()
@@ -313,12 +357,27 @@ def main() -> int:
     ap.add_argument("--serial", metavar="PORT", help="also read USB serial ('auto' to detect)")
     ap.add_argument("--live", type=float, metavar="SECONDS", help="after the contract, wait for a real EVT alert")
     ap.add_argument("--scan", action="store_true", help="only list nearby Synap* devices")
+    ap.add_argument("--log-dir", type=Path, default=Path(__file__).resolve().parent / "logs",
+                    help="where the run log goes (default: tests/logs)")
     args = ap.parse_args()
     if args.scan:
         asyncio.run(scan_only())
         return 0
+    args.raw = []  # (host time, serial line) for the log
+    t0 = time.monotonic()
     rep = asyncio.run(run(args))
-    rep.print()
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        rep.print()
+    print(text.getvalue(), end="")
+    # Same evidence trail as check_serial.py: serial lines with host times, then the report.
+    args.log_dir.mkdir(parents=True, exist_ok=True)
+    log = args.log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_ble{'_live' if args.live else ''}.log"
+    with log.open("w") as f:
+        for host_t, line in args.raw:
+            f.write(f"{host_t - t0:.3f} {line}\n")
+        f.write(text.getvalue())
+    print(f"log: {log}")
     return 0 if rep.passed else 1
 
 
