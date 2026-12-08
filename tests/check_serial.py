@@ -455,7 +455,9 @@ def run_scenario(sess: Session, name: str, prompt: bool) -> C.Report:
     windows = []  # (host_start, host_end, motion)
     cancelled = False
     for i, (text, secs, motion) in enumerate(sc["steps"], 1):
-        print(f"\n>>> STEP {i}: {text}", flush=True)
+        # Banner and terminal bell on every step change, so a wearer watching their arm still notices.
+        bar = "=" * 72
+        print(f"\a\n{bar}\n  STEP {i} of {len(sc['steps'])}: {text}\n{bar}", flush=True)
         start = time.monotonic()
         while (left := secs - (time.monotonic() - start)) > 0:
             print(f"\r    {left:4.0f} s left ", end="", flush=True)

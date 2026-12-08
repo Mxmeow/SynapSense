@@ -134,7 +134,7 @@ A hop is **cold** when `arms` < 0.25 g (hysteresis against the 0.6 g trigger).
 `pio test -e native` runs the same code on the Mac in two suites.
 `test/test_detector` (24 tests) uses synthetic motion: feature accuracy, a 2 Hz rhythm staying out of band (and reported at 2 Hz), orientation invariance (the same swing along x, y, z and diagonally gives the same features), Euclidean units for `energy`, `p2p` and `jerk`, every MUST scenario, a 120 s seizure, a 3 s pause and an 8 s lull (both stay one event), two episodes (two events), user cancel, gentle rhythmic motion, and vigorous arrhythmic and quasi-rhythmic motion (no event).
 Its seizure-like signals are scaled to the rotation measured on the wrist (600 dps peak).
-`test/test_recorded` (11 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing, which is printed as the known limitation below.
+`test/test_recorded` (12 tests) replays the raw IMU streams recorded on the wrist during the scenario runs (`test/fixtures/`, made by `tests/make_fixtures.py`) and asserts the scenario table's expected outcome for each, except vigorous brushing and slow (about 2 Hz) clonic jerking, which are printed as the known limitations below.
 Planted bugs in the confirmation count, the one-event-per-episode rule, the rotation threshold, the rhythm threshold, a single-axis FFT and an FFT of \|a - mean(a)\| are each caught by a test (the last one by eight, including both recorded seizures).
 
 ### 4.2 Scenario table
@@ -189,6 +189,18 @@ In round 2 the second brushing run was much more vigorous for its first 14 s (ab
 That motion sits inside the seizure feature region.
 Excluding it would need rotation >= 300 dps and rhythm >= 0.5, which passes all recordings but leaves the `tonic_clonic` run (typical rhythm 0.55) with almost no margin.
 We kept 250 dps and 0.4 and accept vigorous brushing as a known false alarm: the 3 s pre-alert gives the wearer about 7 s to send `CANCEL` before the event is confirmed.
+
+Round 3 (2026-12-07, firmware with the FFT feature and IMU recovery, same thresholds):
+
+| Scenario | Result on the wrist |
+| --- | --- |
+| `seizure` | 1 `#EVT` 9.2 s after jerking began, conf 95; cleared 6 s after stopping |
+| `tonic_clonic`, two runs with slow, large arm swings | **Missed**: the jerking was 1.9-2.5 Hz at 120-300 dps (typically about 2.2 Hz, 190 dps), below the 2.5 Hz / 250 dps thresholds and the same as jogging (2.3 Hz, 210 dps). Saved as the `tonic_clonic_slow` replay (printed, not asserted). |
+| `tonic_clonic`, fast jerking as the script asks (6.1 Hz, about 1300 dps) | 1 `#EVT` 4.9 s after the clonic onset, conf 90. The tonic phase was performed with shaking (4.8 Hz), so this run does not show tonic insensitivity; round 1 does. |
+
+Round 4 (2026-12-07, same firmware, every jerking test redone with the wearer watching the screen): `seizure` EVT 10.0 s after onset, conf 99; `tonic_clonic` EVT 3.3 s after the clonic onset (the tonic phase was again performed with shaking); `short_shake` 0 EVT, one PRE that cancelled itself 5 s after the shake; `cancel` user CAN 0.3 s after the PRE and no EVT through 30 s of continued jerking; BLE live EVT 12.6 s after the prompt.
+
+The two missed runs are the slow-convulsion limitation in practice: on the wrist, jerking at about 2 per second is indistinguishable from jogging by these features, so catching it would bring back the jogging and brushing false alarms.
 Limitations to state in the PDF: very vigorous tooth-brushing can raise a false alarm (mitigated by cancelling the pre-alert); the thresholds come from one person simulating seizures, so a gentler real convulsion could fall below 250 dps; the tonic phase is not detected, only the clonic jerking; and clonic jerking slower than 2.5 Hz from the outset would not be counted (once an event is confirmed, slowing jerks do not clear it, because clearing needs the arm to go still).
 
 ### 4.4 Combining x, y and z: Euclidean geometry, applied in the right place (2026-12-07)
@@ -350,17 +362,17 @@ Attach the matching `tests/logs/` files.
 
 | # | Step | Command | Result |
 | --- | --- | --- | --- |
-| 1 | Checkers and detector behave (no board needed) | `tests/.venv/bin/python tests/selftest.py`, then `cd firmware && pio test -e native` | |
-| 2 | Build all envs, 0 warnings | `cd firmware && pio run -e app -e imu_bringup -e ble_bringup` | |
-| 3 | Flash IMU bring-up, check acquisition | `pio run -e imu_bringup -t upload`, then `check_serial.py contract --stage imu` | |
-| 4 | Window and dump | `check_serial.py dump` | |
-| 5 | Teleplot visual check (A6, S3) | Teleplot panel, tilt the board on each axis | |
-| 6 | Flash BLE bring-up, check the link | `pio run -e ble_bringup -t upload`, then `check_ble.py --serial auto` | |
-| 7 | Phone checklist steps 1-8 | nRF Connect | |
-| 8 | Flash the detection firmware, full contract | `pio run -e app -t upload`, then `check_serial.py contract`, `check_serial.py dump` and `check_serial.py fault` | |
-| 9 | All MUST scenarios | `check_serial.py scenario <name>` for each | |
-| 10 | SHOULD scenarios | as above | |
-| 11 | BLE against the final firmware, with live alert | `check_ble.py --serial auto --live 120` | |
-| 12 | Phone checklist steps 9-10 | nRF Connect | |
-| 13 | LED and efficiency review (L, E) | review | |
-| 14 | Enclosure and PDF (M) | look / review | |
+| 1 | Checkers and detector behave (no board needed) | `tests/.venv/bin/python tests/selftest.py`, then `cd firmware && pio test -e native` | Pass 12-07: selftest 17/17, host tests 44/44 |
+| 2 | Build all envs, 0 warnings | `cd firmware && pio run -e app -e imu_bringup -e ble_bringup` | Pass 12-07: 3 envs, 0 warnings |
+| 3 | Flash IMU bring-up, check acquisition | `pio run -e imu_bringup -t upload`, then `check_serial.py contract --stage imu` | Pass 12-05: 27/27 MUST |
+| 4 | Window and dump | `check_serial.py dump` | Pass 12-07: 10/10 (`20261207-185404_dump.log`) |
+| 5 | Teleplot visual check (A6, S3) | Teleplot panel, tilt the board on each axis | Pass 12-05 by eye; A6 also automated: az +1.01 g face up |
+| 6 | Flash BLE bring-up, check the link | `pio run -e ble_bringup -t upload`, then `check_ble.py --serial auto` | Pass 12-05: 32/32, three runs |
+| 7 | Phone checklist steps 1-8 | nRF Connect | Pass 12-05 on an iPhone (nRF Connect) |
+| 8 | Flash the detection firmware, full contract | `pio run -e app -t upload`, then `check_serial.py contract`, `check_serial.py dump` and `check_serial.py fault` | Pass 12-07: contract 39/39 with 0 warnings, dump 10/10, fault 7/7 (`20261207-185343_contract.log`, `-185411_fault.log`) |
+| 9 | All MUST scenarios | `check_serial.py scenario <name>` for each | Pass. 12-07 worn: `seizure` EVT 10.0 s after onset (`20261207-191255_seizure.log`), `short_shake` 0 EVT (one self-cancelled PRE), `rest` 0 alerts. `desk`, `walk`, `impacts` worn 12-05, and 0 events in the replays on the current detector |
+| 10 | SHOULD scenarios | as above | 12-07 worn: `tonic_clonic` EVT 3.3 s after clonic onset, `cancel` 0 EVT through 30 s of jerking after the user cancel. `run` 0 events (12-05, after tuning). `brush`: vigorous brushing triggers, known limitation (4.3) |
+| 11 | BLE against the final firmware, with live alert | `check_ble.py --serial auto --live 120` | Pass 12-07: 33/33, EVT over BLE 12.6 s after the shake prompt (`20261207-192002_ble_live.log`) |
+| 12 | Phone checklist steps 9-10 | nRF Connect | Pass 12-05: PRE -> EVT -> CLR on the phone, ACK, user CANCEL |
+| 13 | LED and efficiency review (L, E) | review | LED patterns L1-L5 by eye 12-05, L6 automated (`led=` rises). Event-driven loop asleep between samples; detector hop about 6 ms per second |
+| 14 | Enclosure and PDF (M) | look / review | Open: enclosure with the LED hole (`case/`) being printed; PDF to write |
