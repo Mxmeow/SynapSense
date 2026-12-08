@@ -375,4 +375,4 @@ Attach the matching `tests/logs/` files.
 | 11 | BLE against the final firmware, with live alert | `check_ble.py --serial auto --live 120` | Pass 12-07: 33/33, EVT over BLE 12.6 s after the shake prompt (`20261207-192002_ble_live.log`) |
 | 12 | Phone checklist steps 9-10 | nRF Connect | Pass 12-05: PRE -> EVT -> CLR on the phone, ACK, user CANCEL |
 | 13 | LED and efficiency review (L, E) | review | LED patterns L1-L5 by eye 12-05, L6 automated (`led=` rises). Event-driven loop asleep between samples; detector hop about 6 ms per second |
-| 14 | Enclosure and PDF (M) | look / review | Open: enclosure with the LED hole (`case/`) being printed; PDF to write |
+| 14 | Enclosure and PDF (M) | look / review | Pass 12-07: case printed from `case/` on a 22 mm strap, board and LiPo inside, status LED visible through the LED window, reset hole aligned; one-page report in `docs/report/` |

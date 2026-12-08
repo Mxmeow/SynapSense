@@ -151,9 +151,10 @@ para("**Decision.** 3 hot seconds in a row raise the pre-alert; 10 hot seconds i
 pic = doc.add_paragraph()
 pic.alignment = WD_ALIGN_PARAGRAPH.CENTER
 pic.paragraph_format.space_after = Pt(0)
-pic.add_run().add_picture(str(PHOTO), width=Inches(2.95))
-cap = para("Figure 1. XIAO nRF52840 Sense with its LiPo (left) and the 3D-printed case on a 22 mm "
-           "strap (right). The final case adds an LED window beside the reset-button hole.",
+pic.add_run().add_picture(str(PHOTO), width=Inches(2.6))
+cap = para("Figure 1. The 3D-printed case on a 22 mm strap, with the XIAO nRF52840 Sense and LiPo "
+           "inside. The blue status LED shows through the LED window; the hole below it reaches the "
+           "reset button.",
            size=7.5, italic=True, after=3)
 
 heading("3. Alerts")
