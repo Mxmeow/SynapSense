@@ -33,6 +33,7 @@ Board: Seeed Studio XIAO nRF52840 **Sense** (LSM6DS3TR-C IMU, nRF52840 BLE), Pla
 | `tests/logs/` | One log per checker run; attach to the report |
 | `phone/` | **iPhone app** (SwiftUI): auto-connects to the board, lock-screen notifications for every alert with Cancel/Acknowledge buttons, status card, alert history. See "Phone app" below |
 | `phone/GlenKit` | The BLE protocol and alert-to-notification logic as a Swift package, tested on the Mac (`swift test`) |
+| `docs/report/` | The one-page PDF report (rubric item 2) and its Word source; `build.py` regenerates the .docx (python-docx), then Word exports the PDF |
 | `case/` | **3D-printed enclosure** (STEP): watch body with reset and LED holes, bottom cover, reset plunger, USB-C plug. See `case/README.md` |
 
 How detection works is summarised in REQUIREMENTS.md section 4.1; the thresholds are in `firmware/lib/SynapDetect/SynapDetect.h`.
