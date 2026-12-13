@@ -1,40 +1,26 @@
-// SynapDetect - generalized tonic-clonic (GTC) seizure detector (REQUIREMENTS.md section 4).
+// SynapDetect - generalized tonic-clonic (GTC) seizure detector. Pure C++ (no Arduino), so the
+// same code also runs in the host unit tests.
 //
-// Pure C++ with no Arduino dependency: the same code runs on the XIAO and in the host unit
-// tests (pio test -e native). Feed it calibrated samples; it reports features once per hop and
-// state transitions.
+// Every second (one "hop") it looks at the last 4.7 s. A hop is HOT when all three hold:
+//   strength  RMS of acceleration with gravity removed      >= accelOn
+//   rotation  RMS of angular rate                           >= gyroOn
+//   rhythm    3-axis autocorrelation peak at 2.5-8 Hz       >= rhythmOn
+// x, y and z are combined as a vector, never analysed one by one or as |a|: a wrist turns, and
+// |a| would report twice the true jerk frequency. domf (FFT), energy, p2p and jerk are reported
+// for plotting but do not decide anything.
 //
-// Target signature: the clonic phase of a GTC seizure, i.e. sustained, rhythmic, high-amplitude
-// jerking of the arm. A hop is "hot" only if ALL of these hold (multi-feature, D3):
-//   - intensity: RMS of dynamic acceleration over the last hop    >= accelOn
-//   - rotation:  RMS of angular rate over the last hop             >= gyroOn
-//   - rhythm:    peak of the 3-axis autocorrelation of the window   >= rhythmOn
-//                at a lag inside the clonic band fLow..fHigh
-// Reported each hop but not gated: energy, p2p, jerk, and domf, the dominant frequency of the
-// window's spectrum (arduinoFFT). domf shows the true frequency even outside the band (jogging
-// reads ~2.3 Hz), while the in-band rhythm decides: gating on domf would also reject a seizure
-// whose slow, large limb movement outweighs its jerks in the spectrum.
-// The three axes are always combined with Euclidean geometry, never analysed one at a time
-// (a wrist turns, so any single axis can miss the motion). Intensity uses the Euclidean length
-// of the dynamic vector a - mean(a). Frequency and rhythm use the vector itself: the spectrum is
-// the sum of the three axes' power spectra (the squared Euclidean norm of the 3-D spectrum) and
-// the autocorrelation is the dot product a(t).a(t+L). Never the FFT of |a| or |a - mean(a)|:
-// taking the length first rectifies the motion and reports twice the jerk frequency.
-// See REQUIREMENTS.md section 4.4.
-// Persistence turns hot hops into states:
-//   MONITOR --preHops consecutive hot--> CANDIDATE (#PRE, pre-alert)
-//   CANDIDATE --confirmHops hot in total--> ALARM (#EVT)        or --cold--> MONITOR (#CAN)
-//   ALARM --clearHops consecutive cold--> COOLDOWN (#CLR)
-//   COOLDOWN --preHops hot--> ALARM again, same event (one event per episode, D5)
-//   COOLDOWN --cooldownHops cold--> MONITOR
-// "Cold" uses a lower intensity threshold (accelOff) than "hot": hysteresis (D4).
+// States (counts are in hops = seconds):
+//   MONITOR  --3 hot in a row-->        CANDIDATE (pre-alert)
+//   CANDIDATE --10 hot in total-->      ALARM (event)      or --2 cold--> MONITOR (cancelled)
+//   ALARM    --5 cold in a row-->       COOLDOWN           --3 hot--> ALARM (same event)
+//   COOLDOWN --30 cold in a row-->      MONITOR
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 namespace synap {
 
-// Every tunable number of the detector, in one place (D4). Tune with the scenario runs.
+// Every tunable number of the detector, in one place.
 struct DetectorConfig {
   float fLow = 2.5f;          // Hz, slowest jerking counted (jogging cadence measured ~2.3 Hz)
   float fHigh = 8.0f;         // Hz, fastest
@@ -90,7 +76,7 @@ class Detector {
   // features(), state() and transition().
   bool push(float ax, float ay, float az, float gx, float gy, float gz);
 
-  // User cancel during a pre-alert (D7). Further hot hops are ignored until the motion stops.
+  // User cancel during a pre-alert. Further hot hops are ignored until the motion stops.
   // Returns true if there was a pre-alert to cancel.
   bool cancel();
 

@@ -29,7 +29,7 @@ float measured = 0;
 // Interrupt service routine (ISR): runs the instant the IMU pulses INT1 ("new sample ready").
 // An ISR must be very short, so it only counts the pulse and gives a semaphore (a "go" flag
 // for FreeRTOS tasks). The loop task, asleep in waitSample(), wakes on it and does the slow
-// I2C read. Between samples the CPU has nothing to do and sleeps (E1).
+// I2C read. Between samples the CPU has nothing to do and sleeps.
 void onDataReady() {
   isrCount++;
   BaseType_t woken = pdFALSE;
@@ -92,7 +92,7 @@ bool waitSample(Sample& out, uint32_t timeout_ms) {
   if (xSemaphoreTake(drdySem, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;
 
   // The ISR counts every pulse; this counts every sample read. If more than one pulse arrived
-  // since the last read, the IMU overwrote samples before we got to them: those are drops (A4).
+  // since the last read, the IMU overwrote samples before we got to them: those are drops.
   uint32_t seen = isrCount;
   if (seen - handledCount > 1) drops += seen - handledCount - 1;
   handledCount = seen;
@@ -100,7 +100,7 @@ bool waitSample(Sample& out, uint32_t timeout_ms) {
   out.t_ms = millis();
   if (!readRaw(out)) return false;
   // A value at the top of the range means the sensor saturated ("clipped"): the real motion
-  // was larger than it can measure (A7).
+  // was larger than it can measure.
   for (int i = 0; i < 3; i++) {
     if (out.a[i] >= CLIP_LIMIT || out.a[i] <= -CLIP_LIMIT || out.g[i] >= CLIP_LIMIT ||
         out.g[i] <= -CLIP_LIMIT) {

@@ -67,7 +67,7 @@ void begin() {
   pinMode(LED_GREEN, OUTPUT);
   pinMode(LED_BLUE, OUTPUT);
 
-  // L1 boot self-test. Blocking is acceptable here: it runs once before monitoring starts.
+  // Boot self-test. Blocking is acceptable here: it runs once before monitoring starts.
   apply({true, false, false, 0});
   delay(150);
   apply({false, true, false, 0});
