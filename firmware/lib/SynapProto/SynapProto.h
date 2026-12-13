@@ -1,7 +1,7 @@
-// SynapProto - the USB serial / Teleplot line protocol from REQUIREMENTS.md section S.
+// SynapProto - the USB serial line protocol (Teleplot telemetry and #TAG status lines).
 //
-//   >name:<t_ms>:<value>      Teleplot telemetry with device timestamp (S3, S4)
-//   #TAG t=<t_ms> k=v ...     machine-readable status and events (S2, S5, S6)
+//   >name:<t_ms>:<value>      Teleplot telemetry with device timestamp
+//   #TAG t=<t_ms> k=v ...     machine-readable status and events
 //
 // Only the Arduino loop task may print, so lines from different tasks never interleave.
 // Values are formatted with integer math: no dependency on printf float support.

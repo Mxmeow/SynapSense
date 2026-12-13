@@ -1,4 +1,4 @@
-// SynapBLE - the phone-facing BLE contract from REQUIREMENTS.md section B.
+// SynapBLE - the phone link: advertising, the SynapSense service (ALERT, STATUS, CONTROL), Battery and Device Info.
 //
 // Custom service D96E0001-3B84-4843-8030-0CFB9656EB19
 //   ALERT   D96E0002-...  read + notify   UTF-8 "TYPE,id,conf,t_s"   (<= 20 bytes)
@@ -21,7 +21,7 @@ bool alertSubscribed();
 // timeout, 0x3E failed to establish, ...); 0 before the first disconnect.
 uint8_t lastDisconnectReason();
 
-// Stores the payload so a later read returns it (B7) and notifies if a central is subscribed.
+// Stores the payload so a later read returns it and notifies if a central is subscribed.
 // type is one of PRE, EVT, CLR, CAN, TST, FLT. Returns true if a notification was sent.
 bool sendAlert(const char* type, uint16_t id, uint8_t conf, uint32_t t_s);
 

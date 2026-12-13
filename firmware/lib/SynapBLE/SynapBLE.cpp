@@ -105,7 +105,7 @@ void begin() {
   Bluefruit.ScanResponse.addName();
   Bluefruit.Advertising.restartOnDisconnect(true);
   Bluefruit.Advertising.setInterval(32, 244);  // 20 ms fast, 152.5 ms slow (units of 0.625 ms)
-  Bluefruit.Advertising.setFastTimeout(30);    // E4: drop to the slow interval after 30 s
+  Bluefruit.Advertising.setFastTimeout(30);    // slow advertising after 30 s saves power
   Bluefruit.Advertising.start(0);
 }
 
@@ -116,7 +116,7 @@ uint8_t lastDisconnectReason() { return discReason; }
 bool alertSubscribed() { return isConnected && alertChr.notifyEnabled(); }
 
 // write() updates the value a phone gets when it reads the characteristic, so the last alert
-// can still be read after reconnecting (B7). notify() pushes it to a phone that subscribed.
+// can still be read after reconnecting. notify() pushes it to a phone that subscribed.
 // The time is cut to 6 digits so the whole text always fits one 20-byte notification.
 bool sendAlert(const char* type, uint16_t id, uint8_t conf, uint32_t t_s) {
   char buf[MAX_PAYLOAD + 1];

@@ -4,9 +4,6 @@
 //     -> SynapRecorder (10 s window, snapshot per event)
 //     -> SynapDetect (features every 1 s hop, MONITOR/CANDIDATE/ALARM/COOLDOWN)
 //     -> SynapLED (local alert), SynapBLE (phone alert), SynapProto (serial/Teleplot)
-//
-// Contract: REQUIREMENTS.md. Checks: tests/check_serial.py, tests/check_ble.py, and the
-// detector host tests (pio test -e native).
 #include <Arduino.h>
 #include <SynapBLE.h>
 #include <SynapBattery.h>
@@ -20,15 +17,15 @@
 namespace {
 
 constexpr const char* FW = "synapsense-0.1";
-constexpr uint16_t ODR = 52;                       // nominal IMU rate; fs is measured (A3)
-constexpr uint32_t STAT_PERIOD_MS = 5000;          // S5
-constexpr uint32_t BLE_STATUS_PERIOD_MS = 10000;   // B6
+constexpr uint16_t ODR = 52;                       // nominal IMU rate; the real rate is measured
+constexpr uint32_t STAT_PERIOD_MS = 5000;          // #STAT line on USB serial
+constexpr uint32_t BLE_STATUS_PERIOD_MS = 10000;   // STATUS notification to the phone
 constexpr uint32_t BATT_SAMPLE_PERIOD_MS = 1000;   // SynapGauge samples at 1 Hz
-constexpr uint32_t ALARM_HOLD_AFTER_CLEAR_MS = 60000;  // L4
+constexpr uint32_t ALARM_HOLD_AFTER_CLEAR_MS = 60000;  // solid red stays this long unless ACKed
 constexpr uint32_t TEST_FLASH_MS = 1000;
 constexpr uint8_t STATE_FAULT = 4;
-constexpr uint32_t IMU_STALL_MS = 1000;  // A1: no sample for this long while running = IMU fault
-constexpr uint32_t IMU_RETRY_MS = 2000;  // A1: power-cycle and re-initialise a faulted IMU this often
+constexpr uint32_t IMU_STALL_MS = 1000;  // no sample for this long while running = IMU fault
+constexpr uint32_t IMU_RETRY_MS = 2000;  // power-cycle and re-initialise a faulted IMU this often
 
 synap::Detector detector;
 synap::BatteryGauge gauge;
@@ -50,7 +47,7 @@ uint32_t lastStat = 0;
 uint32_t lastBleStatus = 0;
 uint32_t lastBattSample = 0;
 int lastVbatMv = -1;  // latest raw VBAT reading, for #STAT vbat= diagnostics
-uint32_t dspMaxUs = 0;  // longest detector hop since the last #STAT (D8)
+uint32_t dspMaxUs = 0;  // longest detector hop since the last #STAT
 
 uint32_t upSeconds() { return millis() / 1000; }
 
@@ -66,7 +63,7 @@ void printInfo() {
                   (long)SynapIMU::gyroBiasRaw(1), (long)SynapIMU::gyroBiasRaw(2));
 }
 
-// Serial #TAG and BLE ALERT always go together (B5).
+// Every alert goes to both USB serial (#TAG) and the phone (BLE ALERT).
 void alert(const char* tag, const char* type, uint16_t id, uint8_t conf, const char* extra) {
   if (extra != nullptr && extra[0] != '\0') {
     SynapProto::tag(tag, "id=%u conf=%u %s", id, conf, extra);
@@ -94,7 +91,7 @@ void handleCommand(const char* cmd, const char* src) {
   if (strcmp(cmd, "INFO") == 0) {
     printInfo();
   } else if (strcmp(cmd, "TEST") == 0) {
-    // S7 / B9: the whole alert path (snapshot, serial, BLE, LED) without a seizure.
+    // Exercises the whole alert path (snapshot, serial, BLE, LED) without a seizure.
     testId++;
     recorder.snapshot(testId);
     SynapProto::tag("TEST", "id=%u", testId);
@@ -129,7 +126,7 @@ void handleSerialChar(int c) {
     case 'c': handleCommand("CANCEL", "usb"); break;
     case 'r': handleCommand("RAW", "usb"); break;
     case 'f':
-      // Test hook for the IMU fault path (A1, L5): cut the IMU supply; the stall is detected and
+      // Test hook for the IMU fault path: cut the IMU supply; the stall is detected and
       // the IMU re-initialised automatically. USB only: an open BLE link should not disable sensing.
       SynapProto::tag("CMD", "cmd=IMUOFF src=usb");
       SynapIMU::powerOff();
@@ -148,7 +145,7 @@ void onTransition(synap::Transition tr) {
       break;
     case Transition::Confirmed:
       eventId++;
-      recorder.snapshot(eventId);  // A9: the 10 s leading up to the confirmation
+      recorder.snapshot(eventId);  // keep the 10 s leading up to the confirmation
       snprintf(extra, sizeof(extra), "dur=%u", detector.evidence());
       alert("EVT", "EVT", eventId, conf, extra);
       alarmLatched = true;
@@ -163,7 +160,7 @@ void onTransition(synap::Transition tr) {
       if (alarmLatched) alarmReleaseAt = millis() + ALARM_HOLD_AFTER_CLEAR_MS;
       break;
     case Transition::Resumed:
-      // Same episode: no new #EVT (D5), but the phone and the LED must know it is back.
+      // Same episode: no new #EVT, but the phone and the LED must know it is back.
       alert("RES", "EVT", eventId, conf, nullptr);
       alarmLatched = true;
       alarmReleaseAt = 0;
@@ -273,7 +270,7 @@ bool startImu() {
   return true;
 }
 
-// A1: at boot or mid-run. Detection stops, the LED shows the fault (L5), the phone gets FLT and
+// At boot or mid-run. Detection stops, the LED shows the fault, the phone gets FLT and
 // STATUS reports state 4 until the IMU comes back.
 void reportImuFault(const char* code) {
   imuOk = false;
@@ -297,7 +294,7 @@ void retryImu() {
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_PDM_PWR, OUTPUT);
-  digitalWrite(PIN_PDM_PWR, LOW);  // E3: microphone unused
+  digitalWrite(PIN_PDM_PWR, LOW);  // microphone unused: keep it powered off
   SynapBattery::begin();
   SynapLED::begin();
 
@@ -335,7 +332,7 @@ void loop() {
 
   if (imuOk) {
     SynapIMU::Sample s;
-    // Sleeps until the IMU data-ready interrupt (E1); the timeout keeps commands responsive.
+    // Sleeps until the IMU data-ready interrupt; the timeout keeps commands responsive.
     if (SynapIMU::waitSample(s, 20)) {
       lastSampleMs = millis();
       onSample(s);

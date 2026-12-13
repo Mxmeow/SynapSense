@@ -1,4 +1,4 @@
-// SynapRecorder - the on-device data window (REQUIREMENTS.md A8, A9).
+// SynapRecorder - the on-device data window.
 //
 // Keeps the last SECONDS of raw IMU samples in a ring buffer. snapshot() freezes a copy
 // at an event; startDump()/serviceDump() send that copy over USB a few lines per call so

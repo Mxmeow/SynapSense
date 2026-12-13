@@ -12,7 +12,7 @@ void SynapRecorder::begin(uint16_t fs) {
 
 // Ring buffer: always holds the most recent CAPACITY samples (about 19 s), overwriting the
 // oldest. snapshot() copies the last 10 s into a second buffer, so the motion that led to an
-// event is frozen even though the ring keeps filling (A8, A9).
+// event is frozen even though the ring keeps filling.
 void SynapRecorder::push(const SynapIMU::Sample& s) {
   ring_[head_] = s;
   head_ = (head_ + 1) % CAPACITY;

@@ -2,13 +2,13 @@
 //
 // The IMU free-runs at its own output data rate and pulses INT1 (P0.11) on every new
 // accelerometer sample. The ISR only gives a semaphore, so the calling task sleeps
-// between samples instead of polling (REQUIREMENTS.md A2, E1).
+// between samples instead of polling.
 #pragma once
 #include <Arduino.h>
 
 namespace SynapIMU {
 
-// Full-scale ranges. +/-16 g and +/-2000 dps keep vigorous shaking from clipping (A7).
+// Full-scale ranges. +/-16 g and +/-2000 dps keep vigorous shaking from clipping.
 constexpr uint16_t ACCEL_RANGE_G = 16;
 constexpr uint16_t GYRO_RANGE_DPS = 2000;
 
@@ -25,7 +25,7 @@ struct Sample {
 };
 
 // Powers the IMU, checks WHO_AM_I, configures ranges, ODR and the data-ready interrupt.
-// odr_hz must be one of 13, 26, 52, 104, 208. Returns false on any failure (A1).
+// odr_hz must be one of 13, 26, 52, 104, 208. Returns false on any failure.
 bool begin(uint16_t odr_hz);
 // Cuts the IMU supply (pin 15 = P1.08). begin() powers it again, so powerOff(), a short wait
 // and begin() reset a stuck IMU in hardware.
